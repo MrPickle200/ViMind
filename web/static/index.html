@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ViMind — Chat Interface</title>
+  <link rel="icon" type="image/png" href="/assets/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Mobile backdrop -->
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Sidebar điều hướng">
+      <div class="sidebar-header">
+        <button id="brand-home-btn" class="brand-group" type="button" title="Về màn hình chính">
+          <span class="brand-logo-wrap">
+            <img src="/assets/icon.png" alt="ViMind Logo" class="brand-logo" />
+          </span>
+          <span class="brand-name">ViMind</span>
+        </button>
+        <span class="version-badge">v1.0</span>
+      </div>
+
+      <div class="sidebar-new-chat-wrap">
+        <button id="new-chat-btn" class="new-chat-box" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span data-i18n="newChat">Tạo đoạn chat mới</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section-label" data-i18n="recentChats">Lịch sử hội thoại</div>
+
+      <nav id="chat-history-list" class="chat-history-list" aria-label="Lịch sử chat"></nav>
+
+      <div class="sidebar-footer">
+        <button id="open-settings-btn" class="sidebar-action-btn" type="button">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span data-i18n="settings">Cài đặt</span>
+        </button>
+
+        <div class="sidebar-divider"></div>
+
+        <div class="user-profile-row">
+          <div class="user-profile-info">
+            <span class="user-avatar" aria-hidden="true">
+              <svg viewBox="0 0 36 36" fill="none">
+                <circle cx="18" cy="18" r="18" fill="#E2E8F0" />
+                <circle cx="18" cy="14" r="6" fill="#F1C27D" />
+                <path d="M12 13c0-4 2.5-6.5 6-6.5s6 2.5 6 6.5c-1.5-2-4-2.5-6-2.5S13.5 11 12 13z" fill="#1E293B" />
+                <path d="M7.5 31.5c1.8-5.2 5.7-7.5 10.5-7.5s8.7 2.3 10.5 7.5" fill="#3B82F6" />
+              </svg>
+            </span>
+            <span class="user-name">User</span>
+          </div>
+          <button id="open-params-btn" class="icon-btn" type="button" title="Tham số vLLM & Sampling" aria-label="Mở tham số">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="4" y1="21" x2="4" y2="14" />
+              <line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" />
+              <line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="1" y1="14" x2="7" y2="14" />
+              <line x1="9" y1="8" x2="15" y2="8" />
+              <line x1="17" y1="16" x2="23" y2="16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Chat Workspace -->
+    <main class="main-area">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="sidebar-toggle-btn" class="icon-btn mobile-only" type="button" aria-label="Mở thanh bên">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <button id="theme-toggle-btn" class="theme-toggle-pill" type="button" title="Chuyển giao diện Sáng / Tối" aria-label="Chuyển giao diện Sáng hoặc Tối">
+            <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
+            <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          </button>
+
+          <button id="device-status-pill" class="device-pill" type="button" title="Xem trạng thái thiết bị & vLLM placeholder">
+            <span id="device-dot" class="status-dot"></span>
+            <span id="device-label">Device: GPU (CUDA · vLLM Placeholder)</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Scrollable Viewport -->
+      <div id="chat-viewport" class="chat-viewport">
+        <!-- Empty Welcome View (matches light-chat.webp) -->
+        <section id="welcome-view" class="welcome-view">
+          <div class="hero-emblem" aria-hidden="true">
+            <div class="hero-ring ring-outer"></div>
+            <div class="hero-ring ring-mid"></div>
+            <div class="hero-ring ring-inner"></div>
+            <div class="hero-core">
+              <img src="/assets/icon.png" alt="ViMind Emblem" />
+            </div>
+          </div>
+
+          <h1 class="hero-title">ViMind</h1>
+          <p class="hero-subtitle-vi" data-i18n="heroVi">Tôi có thể giúp gì cho bạn hôm nay?</p>
+          <p class="hero-subtitle-en" data-i18n="heroEn">How can I help you today?</p>
+        </section>
+
+        <!-- Active Conversation View (matches dark-chat.webp) -->
+        <section id="messages-view" class="messages-view hidden" aria-live="polite"></section>
+      </div>
+
+      <!-- Bottom Dock: Suggestion Chips + Composer -->
+      <div class="composer-dock">
+        <div id="suggestion-chips" class="suggestion-chips">
+          <button class="suggestion-chip" type="button" data-prompt="Chào ViMind, bạn có thể làm được những gì và đang chạy trên cấu hình nào?">
+            <span class="chip-dot"></span>
+            <span data-i18n="chip1">ViMind làm được gì &amp; cấu hình?</span>
+          </button>
+          <button class="suggestion-chip" type="button" data-prompt="Viết hàm Python Binary Search kèm giải thích ngắn gọn.">
+            <span class="chip-dot"></span>
+            <span data-i18n="chip2">Viết hàm Python Binary Search</span>
+          </button>
+          <button class="suggestion-chip" type="button" data-prompt="Giải phương trình bậc nhất 3x + 7 = 22 từng bước.">
+            <span class="chip-dot"></span>
+            <span data-i18n="chip3">Giải phương trình 3x + 7 = 22</span>
+          </button>
+        </div>
+
+        <form id="composer-form" class="composer-card">
+          <div class="composer-top-row">
+            <div class="model-selector-wrap">
+              <button id="model-selector-btn" class="model-pill" type="button" aria-haspopup="listbox" aria-expanded="false">
+                <svg class="model-atom-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="2" />
+                  <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(30 12 12)" />
+                  <ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(150 12 12)" />
+                </svg>
+                <span id="selected-model-label">Model: ViMind-176M</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </button>
+
+              <div id="model-dropdown" class="model-dropdown hidden" role="listbox" aria-label="Chọn mô hình"></div>
+            </div>
+
+            <div id="attachment-badge" class="attachment-badge hidden">
+              <span id="attachment-name"></span>
+              <button id="remove-attachment-btn" type="button" aria-label="Xóa tệp đính kèm">&times;</button>
+            </div>
+          </div>
+
+          <div class="composer-input-row">
+            <textarea
+              id="chat-input"
+              class="chat-input"
+              rows="1"
+              placeholder="Hỏi ViMind một câu hỏi... (Nhập tin nhắn tại đây)"
+              aria-label="Nhập tin nhắn cho ViMind"
+            ></textarea>
+
+            <div class="composer-actions">
+              <input id="file-input" type="file" accept=".txt,.md,.py,.json,.csv,.log" class="hidden" />
+              <button id="attach-btn" class="composer-icon-btn" type="button" title="Đính kèm tệp văn bản / mã nguồn" aria-label="Đính kèm tệp">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                </svg>
+              </button>
+
+              <button id="mic-btn" class="composer-icon-btn" type="button" title="Nhập bằng giọng nói" aria-label="Nhập bằng giọng nói">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+              </button>
+
+              <button id="send-btn" class="send-btn" type="submit" title="Gửi tin nhắn" aria-label="Gửi tin nhắn" disabled>
+                <svg class="icon-send" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="22" y1="2" x2="11" y2="13" />
+                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                </svg>
+                <svg class="icon-stop hidden" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <rect x="5" y="5" width="14" height="14" rx="2" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        <div class="composer-footnote">
+          <span id="mode-footnote">Mock Mode · vLLM OpenAI-compatible placeholder sẵn sàng tại <code>127.0.0.1:8000/v1</code></span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- vLLM Info / Placeholder Modal -->
+  <div id="vllm-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vllm-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="vllm-modal-title">Thông số vLLM &amp; Placeholder Backend</h2>
+          <p class="modal-subtitle">Cấu hình tương thích OpenAI API cho ViMind 176M</p>
+        </div>
+        <button class="modal-close-btn" data-close-modal="vllm-modal" type="button" aria-label="Đóng">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="spec-grid">
+          <div class="spec-item">
+            <span class="spec-label">Chế độ hiện tại</span>
+            <span id="vllm-spec-mode" class="spec-value">Mock Data (Placeholder)</span>
+          </div>
+          <div class="spec-item">
+            <span class="spec-label">Endpoint Placeholder</span>
+            <code id="vllm-spec-url" class="spec-value mono">http://127.0.0.1:8000/v1</code>
+          </div>
+          <div class="spec-item">
+            <span class="spec-label">Served Model</span>
+            <code id="vllm-spec-model" class="spec-value mono">vimind-176m</code>
+          </div>
+          <div class="spec-item">
+            <span class="spec-label">Max Model Len / Dtype</span>
+            <span class="spec-value mono">1024 tokens · float16</span>
+          </div>
+          <div class="spec-item">
+            <span class="spec-label">Last Generation</span>
+            <span id="vllm-spec-telemetry" class="spec-value mono">Chưa có dữ liệu</span>
+          </div>
+          <div class="spec-item">
+            <span class="spec-label">Sampling Defaults</span>
+            <span id="vllm-spec-sampling" class="spec-value mono">temp 0.6 · top_p 0.9 · top_k 40</span>
+          </div>
+        </div>
+
+        <div class="code-box">
+          <div class="code-box-head">
+            <span>Lệnh khởi chạy vLLM server (theo export-serve.ipynb)</span>
+            <button id="copy-vllm-cmd-btn" class="mini-btn" type="button">Sao chép</button>
+          </div>
+          <pre id="vllm-launch-cmd"><code>python -m vllm.entrypoints.openai.api_server \
+  --model MrPickle191/vimind \
+  --served-model-name vimind-176m \
+  --dtype float16 \
+  --max-model-len 1024 \
+  --port 8000</code></pre>
+        </div>
+
+        <div id="vllm-probe-result" class="probe-result hidden"></div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="probe-vllm-btn" class="btn-secondary" type="button">Kiểm tra kết nối vLLM</button>
+        <button id="open-settings-from-vllm" class="btn-primary" type="button">Mở Cài đặt kết nối</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Sampling Modal -->
+  <div id="settings-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="settings-modal-title" data-i18n="settingsTitle">Cài đặt &amp; Tham số vLLM</h2>
+          <p class="modal-subtitle" data-i18n="settingsSubtitle">Tùy chỉnh giao diện, nguồn phản hồi và sampling</p>
+        </div>
+        <button class="modal-close-btn" data-close-modal="settings-modal" type="button" aria-label="Đóng">&times;</button>
+      </div>
+
+      <div class="modal-body settings-form">
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="setting-theme">Giao diện (Theme)</label>
+            <select id="setting-theme">
+              <option value="dark">Tối (Dark)</option>
+              <option value="light">Sáng (Light)</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="setting-lang">Ngôn ngữ (Language)</label>
+            <select id="setting-lang">
+              <option value="vi">Tiếng Việt</option>
+              <option value="en">English</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="setting-mode">Backend Mode</label>
+            <select id="setting-mode">
+              <option value="mock">Mock Data (Placeholder)</option>
+              <option value="vllm">vLLM OpenAI Server</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="setting-api-type">vLLM API Endpoint</label>
+            <select id="setting-api-type">
+              <option value="chat">/v1/chat/completions</option>
+              <option value="completions">/v1/completions (Base Model)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="setting-base-url">vLLM Base URL</label>
+            <input id="setting-base-url" type="url" value="http://127.0.0.1:8000/v1" />
+          </div>
+
+          <div class="form-field">
+            <label for="setting-model-id">Served Model ID</label>
+            <input id="setting-model-id" type="text" value="vimind-176m" />
+          </div>
+        </div>
+
+        <div class="sliders-section">
+          <div class="slider-item">
+            <div class="slider-head">
+              <label for="setting-temp">Temperature</label>
+              <span id="val-temp" class="mono">0.6</span>
+            </div>
+            <input id="setting-temp" type="range" min="0" max="1.5" step="0.05" value="0.6" />
+          </div>
+
+          <div class="slider-item">
+            <div class="slider-head">
+              <label for="setting-top-p">Top-p</label>
+              <span id="val-top-p" class="mono">0.9</span>
+            </div>
+            <input id="setting-top-p" type="range" min="0.1" max="1" step="0.05" value="0.9" />
+          </div>
+
+          <div class="slider-item">
+            <div class="slider-head">
+              <label for="setting-top-k">Top-k</label>
+              <span id="val-top-k" class="mono">40</span>
+            </div>
+            <input id="setting-top-k" type="range" min="1" max="100" step="1" value="40" />
+          </div>
+
+          <div class="slider-item">
+            <div class="slider-head">
+              <label for="setting-rep-penalty">Repetition Penalty</label>
+              <span id="val-rep-penalty" class="mono">1.15</span>
+            </div>
+            <input id="setting-rep-penalty" type="range" min="1.0" max="1.5" step="0.05" value="1.15" />
+          </div>
+
+          <div class="slider-item">
+            <div class="slider-head">
+              <label for="setting-max-tokens">Max Tokens</label>
+              <span id="val-max-tokens" class="mono">256</span>
+            </div>
+            <input id="setting-max-tokens" type="range" min="64" max="1024" step="32" value="256" />
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button id="reset-settings-btn" class="btn-secondary" type="button">Khôi phục mặc định</button>
+        <button id="save-settings-btn" class="btn-primary" type="button">Lưu cài đặt</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -67,4 +67,29 @@ Weighted streaming mix (~524M tokens, `max_len=1024`) across math, code, and gen
 
 ## Chat Interface
 
-I will build this after Instruction Tuning.
+A FastAPI-powered web chat UI is available under [`web/`](./web/) (`web/server.py`, `web/vllm_client.py`, and static assets in `web/static/`), supporting both Light and Dark themes, bilingual Vietnamese/English UI, conversation history in `localStorage`, SSE streaming, and sampling controls (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`).
+
+### 1. Run in Mock Mode (no GPU / vLLM required)
+
+```bash
+python3 web/server.py
+```
+
+Open `http://127.0.0.1:8080`. By default, if no vLLM server is running on port `8000`, the UI runs in **Mock Data** mode with a vLLM OpenAI-compatible placeholder ready.
+
+### 2. Run with Live vLLM (`vimind-176m`)
+
+Start the vLLM OpenAI-compatible server on port `8000`:
+
+```bash
+python3 -m vllm.entrypoints.openai.api_server \
+  --model MrPickle191/vimind \
+  --served-model-name vimind-176m \
+  --dtype float16 \
+  --max-model-len 1024 \
+  --gpu-memory-utilization 0.45 \
+  --enforce-eager \
+  --port 8000
+```
+
+Then start (or refresh) the web UI (`python3 web/server.py`). When `http://127.0.0.1:8000/v1` is reachable, `/api/health` automatically detects the live model and switches the UI to **vLLM** mode using `/v1/completions` (since the continual-trained checkpoint does not include a chat template yet).
