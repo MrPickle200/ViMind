@@ -1,0 +1,7 @@
+vllm
+torch
+transformers
+tokenizers
+datasets
+huggingface-hub
+openai
