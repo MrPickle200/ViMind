@@ -7,9 +7,9 @@
     theme: "dark",
     lang: "vi",
     mode: "mock",
-    apiType: "completions",
+    apiType: "chat",
     baseUrl: "http://127.0.0.1:8000/v1",
-    modelId: "vimind-176m",
+    modelId: "vimind-176m-instruct",
     temperature: 0.6,
     topP: 0.9,
     topK: 40,
@@ -871,6 +871,9 @@
           if (Array.isArray(healthInfo.vllm_models) && healthInfo.vllm_models.length) {
             state.settings.modelId = healthInfo.vllm_models[0];
             state.selectedModel = healthInfo.vllm_models[0];
+            if (healthInfo.vllm_models[0].toLowerCase().includes("instruct")) {
+              state.settings.apiType = "chat";
+            }
           }
           saveState();
         }

@@ -67,6 +67,12 @@ Weighted streaming mix (~524M tokens, `max_len=1024`) across math, code, and gen
 
 ## Chat Interface
 
+<div align="center">
+
+![ViMind Chat Demo](./web/assets/demo.gif)
+
+</div>
+
 A FastAPI-powered web chat UI is available under [`web/`](./web/) (`web/server.py`, `web/vllm_client.py`, and static assets in `web/static/`), supporting both Light and Dark themes, bilingual Vietnamese/English UI, conversation history in `localStorage`, SSE streaming, and sampling controls (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`).
 
 ### 1. Run in Mock Mode (no GPU / vLLM required)

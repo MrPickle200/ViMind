@@ -21,8 +21,8 @@ class VLLMConfig:
     mode: Literal["mock", "vllm"] = "mock"
     base_url: str = "http://127.0.0.1:8000/v1"
     api_key: str = "EMPTY"
-    model: str = "vimind-176m"
-    api_type: Literal["chat", "completions"] = "completions"
+    model: str = "vimind-176m-instruct"
+    api_type: Literal["chat", "completions"] = "chat"
     max_model_len: int = 1024
     dtype: str = "float16"
     temperature: float = 0.6
