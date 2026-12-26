@@ -43,12 +43,11 @@
       newChat: "Tạo đoạn chat mới",
       recentChats: "Lịch sử hội thoại",
       settings: "Cài đặt",
-      heroVi: "Tôi có thể giúp gì cho bạn hôm nay?",
-      heroEn: "How can I help you today?",
-      chip1: "ViMind làm được gì & cấu hình?",
-      chip2: "Viết hàm Python Binary Search",
-      chip3: "Giải phương trình 3x + 7 = 22",
-      inputPlaceholder: "Hỏi ViMind một câu hỏi... (Nhập tin nhắn tại đây)",
+      welcome: "Bạn muốn hỏi gì hôm nay?",
+      chip1: "Khám phá ViMind",
+      chip2: "Viết hàm Python",
+      chip3: "Giải phương trình",
+      inputPlaceholder: "Nhắn cho ViMind…",
       settingsTitle: "Cài đặt & Tham số vLLM",
       settingsSubtitle: "Tùy chỉnh giao diện, nguồn phản hồi và sampling",
       newChatBtnShort: "Tạo chat mới",
@@ -62,12 +61,11 @@
       newChat: "New chat",
       recentChats: "Recent chats",
       settings: "Settings",
-      heroVi: "How can I help you today?",
-      heroEn: "Tôi có thể giúp gì cho bạn hôm nay?",
-      chip1: "What can ViMind do & specs?",
-      chip2: "Write Python Binary Search",
-      chip3: "Solve 3x + 7 = 22 step by step",
-      inputPlaceholder: "Ask ViMind anything... (Type a message here)",
+      welcome: "What would you like to ask today?",
+      chip1: "Explore ViMind",
+      chip2: "Write Python code",
+      chip3: "Solve an equation",
+      inputPlaceholder: "Message ViMind…",
       settingsTitle: "Settings & vLLM Parameters",
       settingsSubtitle: "Customize theme, response backend and sampling",
       newChatBtnShort: "New chat",
@@ -150,7 +148,6 @@
     attachBtn: document.getElementById("attach-btn"),
     micBtn: document.getElementById("mic-btn"),
     sendBtn: document.getElementById("send-btn"),
-    modeFootnote: document.getElementById("mode-footnote"),
     vllmModal: document.getElementById("vllm-modal"),
     vllmSpecMode: document.getElementById("vllm-spec-mode"),
     vllmSpecUrl: document.getElementById("vllm-spec-url"),
@@ -252,14 +249,8 @@
     const isVllm = state.settings.mode === "vllm";
     el.deviceDot.classList.toggle("mode-vllm", isVllm);
 
-    if (isVllm) {
-      el.deviceLabel.textContent = `Device: vLLM Live (${state.settings.modelId})`;
-      el.modeFootnote.innerHTML = `vLLM Mode · Endpoint <code>${escapeHtml(state.settings.baseUrl)}</code>`;
-    } else {
-      const hw = healthInfo?.device_label || "GPU (CUDA · vLLM Placeholder)";
-      el.deviceLabel.textContent = `Device: ${hw}`;
-      el.modeFootnote.innerHTML = `Mock Mode · vLLM OpenAI-compatible placeholder sẵn sàng tại <code>${escapeHtml(state.settings.baseUrl)}</code>`;
-    }
+    el.deviceLabel.textContent = isVllm ? "vLLM" : (state.settings.lang === "en" ? "Mock" : "Mô phỏng");
+    el.deviceLabel.title = isVllm ? state.settings.baseUrl : healthInfo?.device_label || "";
 
     const foundModel = models.find((m) => m.id === state.selectedModel);
     const labelName = foundModel ? foundModel.name : state.settings.modelId;
@@ -1108,7 +1099,18 @@
     });
   }
 
+  function drawWelcomeWave() {
+    const wave = document.querySelector(".hero-wave");
+    for (let i = 0; i < 32; i++) {
+      const line = document.createElementNS(wave.namespaceURI, "path");
+      line.setAttribute("stroke", `hsl(${170 + i * 2.6} 85% 72%)`);
+      line.setAttribute("d", `M0 60 Q90 ${65+i} 180 ${55-i} T320 ${15+i*3} S460 ${130-i*5} 520 60 T640 60`);
+      wave.appendChild(line);
+    }
+  }
+
   function init() {
+    drawWelcomeWave();
     applyTheme(state.settings.theme);
     bindEvents();
     applyLanguage();
