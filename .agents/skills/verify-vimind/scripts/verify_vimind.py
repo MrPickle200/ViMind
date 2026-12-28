@@ -264,6 +264,11 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
 
     bad_req = {**req_body, "temperature": 9.9}
     bad_resp = httpx.post(f"{base_url}/api/chat/completions", json=bad_req, timeout=5.0)
+    ssrf_resp = httpx.post(
+        f"{base_url}/api/chat/completions",
+        json={"messages": req_body["messages"], "server_url": "http://169.254.169.254/latest/meta-data"},
+        timeout=5.0,
+    )
 
     passed = (
         status == 200
@@ -274,6 +279,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and saw_done
         and "x = 5" in full_reply
         and bad_resp.status_code == 422
+        and ssrf_resp.status_code == 400
     )
     record = {
         "feature": "mock-chat-sse",
@@ -287,6 +293,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "client_override_ignored": bool(metas and metas[0].get("backend") == "mock"),
         "reply_contains_solution": "x = 5" in full_reply,
         "invalid_temperature_status": bad_resp.status_code,
+        "ssrf_server_url_status": ssrf_resp.status_code,
     }
     _write_json(ev_dir / "mock-chat-sse.json", record)
     return record
@@ -355,6 +362,7 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
                 "send-btn",
                 "theme-toggle-btn",
                 "settings-modal",
+                "setting-server-url",
             ],
         ),
         "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE"]),

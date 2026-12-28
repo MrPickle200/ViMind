@@ -8,6 +8,7 @@
   const DEFAULT_SETTINGS = {
     theme: "dark",
     lang: "vi",
+    serverUrl: "",
     temperature: 0.6,
     topP: 0.9,
     topK: 40,
@@ -94,6 +95,7 @@
   let state = loadState();
   let models = [...DEFAULT_MODELS];
   let activeAbortController = null;
+  let sessionServerApiKey = "";
   let pendingAttachment = null;
   let recognition = null;
   let isRecording = false;
@@ -129,6 +131,8 @@
     settingsModal: document.getElementById("settings-modal"),
     settingTheme: document.getElementById("setting-theme"),
     settingLang: document.getElementById("setting-lang"),
+    settingServerUrl: document.getElementById("setting-server-url"),
+    settingServerApiKey: document.getElementById("setting-server-api-key"),
     settingTemp: document.getElementById("setting-temp"),
     settingTopP: document.getElementById("setting-top-p"),
     settingTopK: document.getElementById("setting-top-k"),
@@ -642,24 +646,40 @@
 
     const effectiveModel = state.selectedModel;
 
+    const reqBody = {
+      messages: historyPayload,
+      model: effectiveModel,
+      temperature: Number(state.settings.temperature),
+      top_p: Number(state.settings.topP),
+      top_k: Number(state.settings.topK),
+      repetition_penalty: Number(state.settings.repetitionPenalty),
+      max_tokens: Number(state.settings.maxTokens),
+    };
+    const customServerUrl = (state.settings.serverUrl || "").trim();
+    if (customServerUrl) {
+      reqBody.server_url = customServerUrl;
+      if (sessionServerApiKey) {
+        reqBody.api_key = sessionServerApiKey;
+      }
+    }
+
     try {
       const resp = await fetch(apiUrl("/api/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
-        body: JSON.stringify({
-          messages: historyPayload,
-          model: effectiveModel,
-          temperature: Number(state.settings.temperature),
-          top_p: Number(state.settings.topP),
-          top_k: Number(state.settings.topK),
-          repetition_penalty: Number(state.settings.repetitionPenalty),
-          max_tokens: Number(state.settings.maxTokens),
-        }),
+        body: JSON.stringify(reqBody),
       });
 
       if (!resp.ok || !resp.body) {
-        throw new Error(`HTTP ${resp.status}`);
+        let detail = `HTTP ${resp.status}`;
+        try {
+          const errJson = await resp.json();
+          if (errJson?.detail) detail = errJson.detail;
+        } catch {
+          // Keep HTTP status fallback
+        }
+        throw new Error(detail);
       }
 
       const reader = resp.body.getReader();
@@ -701,8 +721,9 @@
           assistantMsg.content = "*(Đã dừng phản hồi)*";
         }
       } else {
-        assistantMsg.content =
-          "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.";
+        assistantMsg.content = err?.message
+          ? `Không thể gửi yêu cầu: ${err.message}`
+          : "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.";
       }
     } finally {
       assistantMsg.streaming = false;
@@ -748,6 +769,8 @@
   function openSettingsModal() {
     el.settingTheme.value = state.settings.theme;
     el.settingLang.value = state.settings.lang;
+    el.settingServerUrl.value = state.settings.serverUrl || "";
+    el.settingServerApiKey.value = sessionServerApiKey || "";
     el.settingTemp.value = state.settings.temperature;
     el.settingTopP.value = state.settings.topP;
     el.settingTopK.value = state.settings.topK;
@@ -931,16 +954,41 @@
       showToast("Đã khôi phục cài đặt mặc định.");
     });
 
-    el.saveSettingsBtn.addEventListener("click", () => {
+    el.saveSettingsBtn.addEventListener("click", async () => {
+      const nextServerUrl = el.settingServerUrl.value.trim();
+      const nextApiKey = el.settingServerApiKey.value.trim();
+
       state.settings = {
         theme: el.settingTheme.value,
         lang: el.settingLang.value,
+        serverUrl: nextServerUrl,
         temperature: Number(el.settingTemp.value),
         topP: Number(el.settingTopP.value),
         topK: Number(el.settingTopK.value),
         repetitionPenalty: Number(el.settingRepPenalty.value),
         maxTokens: Number(el.settingMaxTokens.value),
       };
+      sessionServerApiKey = nextApiKey;
+
+      if (nextServerUrl || nextApiKey) {
+        try {
+          const payload = { server_url: nextServerUrl };
+          if (nextApiKey) payload.api_key = nextApiKey;
+          const res = await fetch(apiUrl("/api/settings/inference"), {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          if (res.status === 400) {
+            const errData = await res.json().catch(() => ({}));
+            showToast(errData.detail || "Inference Server URL không hợp lệ.");
+            return;
+          }
+        } catch {
+          // Non-blocking when offline or endpoint disabled
+        }
+      }
+
       applyTheme(state.settings.theme);
       applyLanguage();
       updateStatusIndicators();

@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
@@ -32,6 +33,40 @@ from web.llama_client import (
 WEB_DIR = Path(__file__).resolve().parent
 STATIC_DIR = WEB_DIR / "static"
 ASSETS_DIR = WEB_DIR / "assets"
+CONFIG_LOG_PATH = WEB_DIR / "inference-config.log"
+
+
+def _load_dotenv(env_path: Path) -> None:
+    """Load simple KEY=VALUE lines from .env without overriding existing process env."""
+    if not env_path.is_file():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key:
+            os.environ.setdefault(key, value)
+
+
+def _mask_secret(secret: str) -> str:
+    if not secret:
+        return "EMPTY"
+    if len(secret) <= 6:
+        return "****"
+    return f"****{secret[-4:]}"
+
+
+def _append_config_log(source: str, url: str, api_key: str) -> None:
+    ts = datetime.now(timezone.utc).isoformat()
+    entry = f"{ts} | source={source} | url={url} | api_key={_mask_secret(api_key)}\n"
+    with CONFIG_LOG_PATH.open("a", encoding="utf-8") as fh:
+        fh.write(entry)
+
+
+_load_dotenv(PROJECT_ROOT / ".env")
 
 
 def _allow_private_urls() -> bool:
@@ -88,11 +123,18 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     model: str = DEFAULT_INFERENCE_CONFIG.model
+    server_url: str = ""
+    api_key: str | None = None
     temperature: float = Field(default=DEFAULT_INFERENCE_CONFIG.temperature, ge=0.0, le=2.0)
     top_p: float = Field(default=DEFAULT_INFERENCE_CONFIG.top_p, ge=0.05, le=1.0)
     top_k: int = Field(default=DEFAULT_INFERENCE_CONFIG.top_k, ge=1, le=200)
     repetition_penalty: float = Field(default=DEFAULT_INFERENCE_CONFIG.repetition_penalty, ge=0.8, le=2.0)
     max_tokens: int = Field(default=DEFAULT_INFERENCE_CONFIG.max_tokens, ge=16, le=2048)
+
+
+class SettingsInferenceUpdate(BaseModel):
+    server_url: str = ""
+    api_key: str | None = None
 
 
 class AdminInferenceUpdate(BaseModel):
@@ -134,7 +176,7 @@ async def index() -> FileResponse:
 async def health() -> JSONResponse:
     online = False
     if ACTIVE_CONFIG.mode == "llama" and ACTIVE_CONFIG.base_url:
-        probe = probe_llama_server(ACTIVE_CONFIG.base_url, api_key=ACTIVE_CONFIG.api_key, timeout=0.5)
+        probe = probe_llama_server(ACTIVE_CONFIG.base_url, api_key=ACTIVE_CONFIG.api_key, timeout=2.5)
         online = probe["reachable"]
     return JSONResponse(
         {
@@ -225,13 +267,72 @@ async def test_admin_inference(
     return JSONResponse(probe_llama_server(clean_url, api_key=key))
 
 
+@app.put("/api/settings/inference")
+async def save_settings_inference(
+    req: SettingsInferenceUpdate,
+    authorization: str | None = Header(default=None),
+) -> JSONResponse:
+    """Update active inference URL/key when local UI config is enabled or admin auth passes."""
+    global ACTIVE_CONFIG
+    if os.getenv("VIMIND_ALLOW_UI_CONFIG", "0") != "1":
+        _require_admin(authorization)
+
+    raw_url = req.server_url.strip()
+    if raw_url:
+        try:
+            clean_url = validate_inference_url(raw_url, allow_private=_allow_private_urls())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        mode: Literal["mock", "llama"] = "llama"
+    else:
+        clean_url = ""
+        mode = "mock"
+
+    new_api_key = ACTIVE_CONFIG.api_key if req.api_key is None else req.api_key.strip()
+    ACTIVE_CONFIG = InferenceConfig(
+        mode=mode,
+        base_url=clean_url,
+        api_key=new_api_key,
+        model=ACTIVE_CONFIG.model,
+        api_type=ACTIVE_CONFIG.api_type,
+        max_model_len=ACTIVE_CONFIG.max_model_len,
+        temperature=ACTIVE_CONFIG.temperature,
+        top_p=ACTIVE_CONFIG.top_p,
+        top_k=ACTIVE_CONFIG.top_k,
+        repetition_penalty=ACTIVE_CONFIG.repetition_penalty,
+        max_tokens=ACTIVE_CONFIG.max_tokens,
+    )
+    _append_config_log("settings_ui", clean_url or "mock", new_api_key)
+    return JSONResponse({"ok": True, "mode": mode, "has_api_key": bool(new_api_key)})
+
+
 @app.post("/api/chat/completions")
 async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
-    effective_model = ACTIVE_CONFIG.model if ACTIVE_CONFIG.mode == "llama" else req.model
+    raw_server_url = req.server_url.strip()
+    if raw_server_url:
+        try:
+            target_url = validate_inference_url(raw_server_url, allow_private=_allow_private_urls())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        mode: Literal["mock", "llama"] = "llama"
+        # Only forward the server API key when calling the configured server origin itself.
+        same_target = target_url.rstrip("/") == ACTIVE_CONFIG.base_url.rstrip("/")
+        if req.api_key is not None and req.api_key.strip():
+            api_key = req.api_key.strip()
+        else:
+            api_key = ACTIVE_CONFIG.api_key if same_target else ""
+        effective_model = ACTIVE_CONFIG.model if same_target else req.model
+        _append_config_log("chat_request", target_url, api_key)
+    else:
+        target_url = ACTIVE_CONFIG.base_url
+        mode = ACTIVE_CONFIG.mode
+        api_key = ACTIVE_CONFIG.api_key
+        effective_model = ACTIVE_CONFIG.model if mode == "llama" else req.model
+
     cfg = InferenceConfig(
-        mode=ACTIVE_CONFIG.mode,
-        base_url=ACTIVE_CONFIG.base_url,
-        api_key=ACTIVE_CONFIG.api_key,
+        mode=mode,
+        base_url=target_url,
+        api_key=api_key,
         model=effective_model,
         api_type=ACTIVE_CONFIG.api_type,
         max_model_len=ACTIVE_CONFIG.max_model_len,
@@ -244,20 +345,35 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
     msg_dicts = [m.model_dump() for m in req.messages]
 
     async def event_stream():
+        emitted_delta = False
         try:
-            generator = (
-                stream_llama_completion(msg_dicts, cfg)
-                if cfg.mode == "llama"
-                else stream_mock_completion(msg_dicts, cfg)
-            )
-            async for item in generator:
+            if cfg.mode == "llama":
+                try:
+                    async for item in stream_llama_completion(msg_dicts, cfg):
+                        if item.get("type") == "delta":
+                            emitted_delta = True
+                        yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                    return
+                except Exception as exc:
+                    if emitted_delta:
+                        raise
+                    async for item in stream_mock_completion(msg_dicts, cfg):
+                        if item.get("type") == "meta":
+                            item = {
+                                **item,
+                                "backend": "fallback",
+                                "fallback_reason": exc.__class__.__name__,
+                            }
+                        yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                    return
+            async for item in stream_mock_completion(msg_dicts, cfg):
                 yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
         except Exception as exc:
             err_payload = {
                 "type": "error",
                 "message": (
-                    f"Không thể kết nối tới llama-server ({exc.__class__.__name__}). "
-                    "Hãy kiểm tra server inference hoặc chuyển về Mock Data trong phần Admin."
+                    f"Không thể kết nối tới inference server ({exc.__class__.__name__}). "
+                    "Hãy kiểm tra lại URL hoặc thử lại sau."
                 ),
             }
             yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n"

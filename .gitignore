@@ -8,3 +8,5 @@ Thumbs.db
 web/assets/light-chat.webp
 web/assets/dark-chat.webp
 web/dist/
+.env
+web/inference-config.log
