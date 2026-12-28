@@ -2,13 +2,12 @@
   "use strict";
 
   const STORAGE_KEY = "vimind_chat_state_v1";
+  const API_BASE = String(window.VIMIND_API_BASE || "").replace(/\/+$/, "");
+  const apiUrl = (path) => `${API_BASE}${path}`;
 
   const DEFAULT_SETTINGS = {
     theme: "dark",
     lang: "vi",
-    mode: "mock",
-    apiType: "chat",
-    modelId: "vimind-176m",
     temperature: 0.6,
     topP: 0.9,
     topK: 40,
@@ -20,20 +19,14 @@
     {
       id: "vimind-176m",
       name: "ViMind-176M",
-      tag: "Mock · Continual",
-      description: "176M parameter model (Math + Python + Replay) — Mock response",
+      tag: "Continual",
+      description: "176M parameter model (Math + Python + Replay)",
     },
     {
       id: "vimind-176m-pretrain",
       name: "ViMind-176M Base",
-      tag: "Mock · Pretrain",
-      description: "176M pretrained checkpoint (smollm-corpus) — Mock response",
-    },
-    {
-      id: "vimind-llama-server",
-      name: "ViMind (llama.cpp)",
-      tag: "llama-server",
-      description: "Unified llama.cpp OpenAI-compatible server configured by admin",
+      tag: "Pretrain",
+      description: "176M pretrained checkpoint (smollm-corpus)",
     },
   ];
 
@@ -47,10 +40,9 @@
       chip2: "Viết hàm Python",
       chip3: "Giải phương trình",
       inputPlaceholder: "Nhắn cho ViMind…",
-      settingsTitle: "Cài đặt & Tham số llama.cpp",
-      settingsSubtitle: "Tùy chỉnh giao diện, sampling và cấu hình server (Admin)",
+      settingsTitle: "Cài đặt",
+      settingsSubtitle: "Tùy chỉnh giao diện, ngôn ngữ và tham số phản hồi",
       newChatBtnShort: "Tạo chat mới",
-      viewInferenceBtn: "Xem thông số llama.cpp",
       copyBtn: "Sao chép",
       copiedBtn: "Đã chép",
       regenBtn: "Tạo lại",
@@ -65,10 +57,9 @@
       chip2: "Write Python code",
       chip3: "Solve an equation",
       inputPlaceholder: "Message ViMind…",
-      settingsTitle: "Settings & llama.cpp Parameters",
-      settingsSubtitle: "Customize theme, sampling and server config (Admin)",
+      settingsTitle: "Settings",
+      settingsSubtitle: "Customize theme, language and response parameters",
       newChatBtnShort: "New chat",
-      viewInferenceBtn: "View llama.cpp specs",
       copyBtn: "Copy",
       copiedBtn: "Copied",
       regenBtn: "Regenerate",
@@ -79,30 +70,22 @@
   function createSampleConversation() {
     return {
       id: "sample-intro",
-      title: "Giới thiệu ViMind & llama.cpp",
+      title: "Giới thiệu ViMind",
       updatedAt: Date.now() - 60000,
       messages: [
         {
           role: "user",
-          content: "Chào ViMind, bạn có thể làm được những gì và đang chạy trên cấu hình nào?",
+          content: "Chào ViMind, bạn có thể làm được những gì?",
         },
         {
           role: "assistant",
           content:
-            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ được tối ưu cho tiếng Việt & tiếng Anh, hiện đang hiển thị bằng **Mock Data** cho stack **llama.cpp (`llama-server`)**.\n\n" +
-            "Tôi có thể hỗ trợ bạn trong các tác vụ:\n" +
-            "- Trả lời câu hỏi và tư vấn thông tin nhanh chóng.\n" +
-            "- Lập trình Python, sửa lỗi và giải thích mã nguồn.\n" +
-            "- Giải toán đại số từng bước (`finemath-4plus`).\n" +
-            "- Kết nối tới `llama-server` (local hoặc cloud) qua API key do admin cấu hình.\n\n" +
-            "Nhấn **Xem thông số llama.cpp** bên dưới để xem chi tiết cấu hình!",
-          meta: {
-            backend: "mock",
-            model: "vimind-176m",
-            tokens: 138,
-            latency_ms: 920,
-            tok_per_sec: 150.0,
-          },
+            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu cho tiếng Việt và tiếng Anh.\n\n" +
+            "Tôi có thể hỗ trợ bạn:\n" +
+            "- Trả lời câu hỏi và giải thích kiến thức ngắn gọn.\n" +
+            "- Viết, sửa lỗi và giải thích mã nguồn Python.\n" +
+            "- Giải các bài toán đại số từng bước.\n\n" +
+            "Hãy gửi câu hỏi của bạn để bắt đầu nhé!",
         },
       ],
     };
@@ -110,7 +93,6 @@
 
   let state = loadState();
   let models = [...DEFAULT_MODELS];
-  let healthInfo = null;
   let activeAbortController = null;
   let pendingAttachment = null;
   let recognition = null;
@@ -128,9 +110,6 @@
     openSettingsBtn: document.getElementById("open-settings-btn"),
     openParamsBtn: document.getElementById("open-params-btn"),
     themeToggleBtn: document.getElementById("theme-toggle-btn"),
-    deviceStatusPill: document.getElementById("device-status-pill"),
-    deviceDot: document.getElementById("device-dot"),
-    deviceLabel: document.getElementById("device-label"),
     chatViewport: document.getElementById("chat-viewport"),
     welcomeView: document.getElementById("welcome-view"),
     messagesView: document.getElementById("messages-view"),
@@ -147,25 +126,9 @@
     attachBtn: document.getElementById("attach-btn"),
     micBtn: document.getElementById("mic-btn"),
     sendBtn: document.getElementById("send-btn"),
-    inferenceModal: document.getElementById("inference-modal"),
-    inferenceSpecMode: document.getElementById("inference-spec-mode"),
-    inferenceSpecModel: document.getElementById("inference-spec-model"),
-    inferenceSpecTelemetry: document.getElementById("inference-spec-telemetry"),
-    inferenceSpecSampling: document.getElementById("inference-spec-sampling"),
-    inferenceLaunchCmd: document.getElementById("inference-launch-cmd"),
-    copyLaunchCmdBtn: document.getElementById("copy-launch-cmd-btn"),
-    openSettingsFromInference: document.getElementById("open-settings-from-inference"),
     settingsModal: document.getElementById("settings-modal"),
     settingTheme: document.getElementById("setting-theme"),
     settingLang: document.getElementById("setting-lang"),
-    settingAdminToken: document.getElementById("setting-admin-token"),
-    settingMode: document.getElementById("setting-mode"),
-    settingApiType: document.getElementById("setting-api-type"),
-    settingBaseUrl: document.getElementById("setting-base-url"),
-    settingApiKey: document.getElementById("setting-api-key"),
-    settingModelId: document.getElementById("setting-model-id"),
-    inferenceProbeResult: document.getElementById("inference-probe-result"),
-    probeInferenceBtn: document.getElementById("probe-inference-btn"),
     settingTemp: document.getElementById("setting-temp"),
     settingTopP: document.getElementById("setting-top-p"),
     settingTopK: document.getElementById("setting-top-k"),
@@ -246,14 +209,8 @@
   }
 
   function updateStatusIndicators() {
-    const isLive = state.settings.mode === "llama";
-    el.deviceDot.classList.toggle("mode-live", isLive);
-
-    el.deviceLabel.textContent = isLive ? "llama.cpp" : (state.settings.lang === "en" ? "Mock" : "Mô phỏng");
-    el.deviceLabel.title = healthInfo?.device_label || "";
-
     const foundModel = models.find((m) => m.id === state.selectedModel);
-    const labelName = foundModel ? foundModel.name : state.settings.modelId;
+    const labelName = foundModel ? foundModel.name : "ViMind-176M";
     el.selectedModelLabel.textContent = `Model: ${labelName}`;
   }
 
@@ -497,15 +454,12 @@
       return row;
     }
 
-    const modeBadgeText =
-      msg.meta?.backend === "llama" ? "llama.cpp Live" : "Mock · llama.cpp";
     const bodyHtml = renderMarkdown(msg.content) + (msg.streaming ? '<span class="typing-cursor"></span>' : "");
 
     row.innerHTML =
       `<div class="msg-assistant-header">` +
       `<span class="assistant-avatar"><img src="/assets/icon.png" alt="ViMind" /></span>` +
       `<span class="msg-author">ViMind</span>` +
-      `<span class="msg-mode-tag">${escapeHtml(modeBadgeText)}</span>` +
       `</div>` +
       `<div class="msg-assistant-body">${bodyHtml}</div>`;
 
@@ -520,13 +474,6 @@
         newBtn.textContent = t("newChatBtnShort");
         newBtn.addEventListener("click", startNewChat);
         actionsBar.appendChild(newBtn);
-
-        const specBtn = document.createElement("button");
-        specBtn.className = "msg-pill-btn";
-        specBtn.type = "button";
-        specBtn.textContent = t("viewInferenceBtn");
-        specBtn.addEventListener("click", openInferenceModal);
-        actionsBar.appendChild(specBtn);
       }
 
       const copyBtn = document.createElement("button");
@@ -597,9 +544,6 @@
         `<div class="model-option-desc">${escapeHtml(m.description)}</div>`;
       opt.addEventListener("click", () => {
         state.selectedModel = m.id;
-        if (m.id === "vimind-llama-server") {
-          showToast("Model llama.cpp dùng URL & API key do admin cấu hình trên server.");
-        }
         saveState();
         updateStatusIndicators();
         renderModelDropdown();
@@ -696,11 +640,10 @@
       .slice(0, -1)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const effectiveModel =
-      state.settings.mode === "llama" ? state.settings.modelId : state.selectedModel;
+    const effectiveModel = state.selectedModel;
 
     try {
-      const resp = await fetch("/api/chat/completions", {
+      const resp = await fetch(apiUrl("/api/chat/completions"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
@@ -759,8 +702,7 @@
         }
       } else {
         assistantMsg.content =
-          "Không kết nối được tới backend `/api/chat/completions`. Đang hiển thị phản hồi **Mock Client Fallback**:\n\n" +
-          "Hãy chạy `python3 web/server.py` để dùng FastAPI SSE gateway & `llama.cpp`.";
+          "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.";
       }
     } finally {
       assistantMsg.streaming = false;
@@ -803,36 +745,14 @@
     modalEl.classList.add("hidden");
   }
 
-  function openInferenceModal() {
-    el.inferenceSpecMode.textContent =
-      state.settings.mode === "llama" ? "llama.cpp Server (Live)" : "Mock Data";
-    el.inferenceSpecModel.textContent = state.settings.modelId;
-    el.inferenceSpecSampling.textContent = `temp ${state.settings.temperature} · top_p ${state.settings.topP} · top_k ${state.settings.topK}`;
-
-    const conv = getActiveConversation();
-    const lastAssistant = conv?.messages
-      ? [...conv.messages].reverse().find((m) => m.role === "assistant" && m.meta)
-      : null;
-
-    el.inferenceSpecTelemetry.textContent = lastAssistant?.meta
-      ? `${lastAssistant.meta.tokens} tok · ${lastAssistant.meta.latency_ms} ms (${lastAssistant.meta.tok_per_sec} tok/s)`
-      : "Chưa có dữ liệu";
-
-    openModal(el.inferenceModal);
-  }
-
   function openSettingsModal() {
     el.settingTheme.value = state.settings.theme;
     el.settingLang.value = state.settings.lang;
-    el.settingMode.value = state.settings.mode;
-    el.settingApiType.value = state.settings.apiType;
-    el.settingModelId.value = state.settings.modelId;
     el.settingTemp.value = state.settings.temperature;
     el.settingTopP.value = state.settings.topP;
     el.settingTopK.value = state.settings.topK;
     el.settingRepPenalty.value = state.settings.repetitionPenalty;
     el.settingMaxTokens.value = state.settings.maxTokens;
-    el.inferenceProbeResult.classList.add("hidden");
     syncSliderLabels();
     openModal(el.settingsModal);
   }
@@ -852,40 +772,18 @@
 
   async function loadBackendMeta() {
     try {
-      const [hRes, mRes] = await Promise.all([fetch("/api/health"), fetch("/api/models")]);
-      if (hRes.ok) {
-        healthInfo = await hRes.json();
-        if (healthInfo.launch_command) {
-          el.inferenceLaunchCmd.querySelector("code").textContent = healthInfo.launch_command;
-        }
-        state.settings.mode = healthInfo.mode === "llama" ? "llama" : "mock";
-        if (healthInfo.model) {
-          state.settings.modelId = healthInfo.model;
-        }
-        if (healthInfo.inference_online && Array.isArray(healthInfo.inference_models) && healthInfo.inference_models.length) {
-          state.settings.modelId = healthInfo.inference_models[0];
-          state.selectedModel = healthInfo.inference_models[0];
-        }
-        saveState();
-      }
+      const mRes = await fetch(apiUrl("/api/models"));
       if (mRes.ok) {
         const mJson = await mRes.json();
         if (Array.isArray(mJson.models) && mJson.models.length) {
           models = mJson.models;
         }
       }
-      if (healthInfo?.inference_online && Array.isArray(healthInfo.inference_models)) {
-        const liveEntries = healthInfo.inference_models.map((id) => ({
-          id,
-          name: id,
-          tag: "llama.cpp Live",
-          description: "Live model served by llama-server",
-        }));
-        const existingIds = new Set(liveEntries.map((m) => m.id));
-        models = [...liveEntries, ...models.filter((m) => !existingIds.has(m.id))];
-      }
     } catch {
-      // Static fallback already configured
+      // Keep default model list when backend is unavailable
+    }
+    if (!models.some((m) => m.id === state.selectedModel) && models.length) {
+      state.selectedModel = models[0].id;
     }
     updateStatusIndicators();
     renderModelDropdown();
@@ -906,18 +804,12 @@
       saveState();
     });
 
-    el.deviceStatusPill.addEventListener("click", openInferenceModal);
     el.openSettingsBtn.addEventListener("click", () => {
       closeMobileSidebar();
       openSettingsModal();
     });
     el.openParamsBtn.addEventListener("click", () => {
       closeMobileSidebar();
-      openSettingsModal();
-    });
-
-    el.openSettingsFromInference.addEventListener("click", () => {
-      closeModal(el.inferenceModal);
       openSettingsModal();
     });
 
@@ -929,10 +821,8 @@
       });
     });
 
-    [el.inferenceModal, el.settingsModal].forEach((overlay) => {
-      overlay.addEventListener("click", (e) => {
-        if (e.target === overlay) closeModal(overlay);
-      });
+    el.settingsModal.addEventListener("click", (e) => {
+      if (e.target === el.settingsModal) closeModal(el.settingsModal);
     });
 
     el.suggestionChips.querySelectorAll(".suggestion-chip").forEach((chip) => {
@@ -1027,52 +917,6 @@
       recognition.start();
     });
 
-    el.copyLaunchCmdBtn.addEventListener("click", () => {
-      const text = el.inferenceLaunchCmd.textContent || "";
-      navigator.clipboard?.writeText(text).then(() => {
-        el.copyLaunchCmdBtn.textContent = "Đã chép";
-        setTimeout(() => {
-          el.copyLaunchCmdBtn.textContent = "Sao chép";
-        }, 1500);
-      });
-    });
-
-    el.probeInferenceBtn.addEventListener("click", async () => {
-      const token = el.settingAdminToken.value.trim();
-      const headers = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
-      el.probeInferenceBtn.disabled = true;
-      el.inferenceProbeResult.className = "probe-result";
-      el.inferenceProbeResult.textContent = "Đang kiểm tra kết nối llama-server...";
-      el.inferenceProbeResult.classList.remove("hidden");
-      try {
-        const payload = { base_url: el.settingBaseUrl.value.trim() };
-        const apiKeyVal = el.settingApiKey.value.trim();
-        if (apiKeyVal) payload.api_key = apiKeyVal;
-        const res = await fetch("/api/admin/inference/test", {
-          method: "POST",
-          headers,
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          el.inferenceProbeResult.className = "probe-result placeholder";
-          el.inferenceProbeResult.textContent = data.detail || `HTTP ${res.status}`;
-        } else {
-          el.inferenceProbeResult.className = `probe-result ${data.reachable ? "online" : "placeholder"}`;
-          el.inferenceProbeResult.textContent = data.reachable && data.models?.length
-            ? `${data.message} Models: ${data.models.join(", ")}`
-            : data.message;
-        }
-      } catch {
-        el.inferenceProbeResult.className = "probe-result placeholder";
-        el.inferenceProbeResult.textContent = "Không gọi được API kiểm tra admin.";
-      } finally {
-        el.probeInferenceBtn.disabled = false;
-      }
-    });
-
     [el.settingTemp, el.settingTopP, el.settingTopK, el.settingRepPenalty, el.settingMaxTokens].forEach((input) => {
       input.addEventListener("input", syncSliderLabels);
     });
@@ -1087,13 +931,8 @@
       showToast("Đã khôi phục cài đặt mặc định.");
     });
 
-    el.saveSettingsBtn.addEventListener("click", async () => {
-      const adminToken = el.settingAdminToken.value.trim();
-      const adminUrl = el.settingBaseUrl.value.trim();
-      const apiKeyVal = el.settingApiKey.value.trim();
-
+    el.saveSettingsBtn.addEventListener("click", () => {
       state.settings = {
-        ...state.settings,
         theme: el.settingTheme.value,
         lang: el.settingLang.value,
         temperature: Number(el.settingTemp.value),
@@ -1102,42 +941,6 @@
         repetitionPenalty: Number(el.settingRepPenalty.value),
         maxTokens: Number(el.settingMaxTokens.value),
       };
-
-      if (adminToken || adminUrl || apiKeyVal) {
-        const headers = { "Content-Type": "application/json" };
-        if (adminToken) headers["Authorization"] = `Bearer ${adminToken}`;
-        const body = {
-          mode: el.settingMode.value,
-          base_url: adminUrl,
-          model: el.settingModelId.value.trim() || DEFAULT_SETTINGS.modelId,
-          api_type: el.settingApiType.value,
-        };
-        if (apiKeyVal) body.api_key = apiKeyVal;
-        try {
-          const res = await fetch("/api/admin/inference", {
-            method: "PUT",
-            headers,
-            body: JSON.stringify(body),
-          });
-          const data = await res.json();
-          if (!res.ok) {
-            el.inferenceProbeResult.className = "probe-result placeholder";
-            el.inferenceProbeResult.textContent = data.detail || `Lưu cấu hình admin thất bại (HTTP ${res.status}).`;
-            el.inferenceProbeResult.classList.remove("hidden");
-            return;
-          }
-          state.settings.mode = data.config.mode;
-          state.settings.modelId = data.config.model;
-          state.settings.apiType = data.config.api_type;
-          el.settingApiKey.value = "";
-        } catch {
-          el.inferenceProbeResult.className = "probe-result placeholder";
-          el.inferenceProbeResult.textContent = "Không thể cập nhật cấu hình inference trên server.";
-          el.inferenceProbeResult.classList.remove("hidden");
-          return;
-        }
-      }
-
       applyTheme(state.settings.theme);
       applyLanguage();
       updateStatusIndicators();

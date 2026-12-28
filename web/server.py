@@ -11,6 +11,7 @@ from typing import Literal
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -22,7 +23,6 @@ if str(PROJECT_ROOT) not in sys.path:
 from web.llama_client import (
     DEFAULT_INFERENCE_CONFIG,
     InferenceConfig,
-    get_inference_spec,
     probe_llama_server,
     stream_llama_completion,
     stream_mock_completion,
@@ -60,6 +60,21 @@ def _load_initial_config() -> InferenceConfig:
 ACTIVE_CONFIG = _load_initial_config()
 
 app = FastAPI(title="ViMind Web Chat", version="1.0.0")
+
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv(
+        "VIMIND_CORS_ORIGINS",
+        "https://vimind.tech,https://www.vimind.tech,http://127.0.0.1:8080,http://localhost:8080",
+    ).split(",")
+    if origin.strip()
+]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
+)
 
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
@@ -117,13 +132,10 @@ async def index() -> FileResponse:
 
 @app.get("/api/health")
 async def health() -> JSONResponse:
-    spec = get_inference_spec()
     online = False
-    models: list[str] = []
     if ACTIVE_CONFIG.mode == "llama" and ACTIVE_CONFIG.base_url:
         probe = probe_llama_server(ACTIVE_CONFIG.base_url, api_key=ACTIVE_CONFIG.api_key, timeout=0.5)
         online = probe["reachable"]
-        models = probe["models"]
     return JSONResponse(
         {
             "ok": True,
@@ -131,11 +143,7 @@ async def health() -> JSONResponse:
             "version": "v1.0",
             "mode": ACTIVE_CONFIG.mode,
             "inference_online": online,
-            "inference_models": models,
             "model": ACTIVE_CONFIG.model,
-            "device_label": spec["device_label"],
-            "inference_defaults": ACTIVE_CONFIG.public_summary(),
-            "launch_command": spec["launch_command"],
         }
     )
 
@@ -148,20 +156,14 @@ async def list_models() -> JSONResponse:
                 {
                     "id": "vimind-176m",
                     "name": "ViMind-176M",
-                    "tag": "Mock · Continual",
-                    "description": "176M parameter model (Math + Python + Replay) — Mock response",
+                    "tag": "Continual",
+                    "description": "176M parameter model (Math + Python + Replay)",
                 },
                 {
                     "id": "vimind-176m-pretrain",
                     "name": "ViMind-176M Base",
-                    "tag": "Mock · Pretrain",
-                    "description": "176M pretrained checkpoint (smollm-corpus) — Mock response",
-                },
-                {
-                    "id": "vimind-llama-server",
-                    "name": "ViMind (llama.cpp)",
-                    "tag": "llama-server",
-                    "description": "Unified llama.cpp OpenAI-compatible server configured by admin",
+                    "tag": "Pretrain",
+                    "description": "176M pretrained checkpoint (smollm-corpus)",
                 },
             ]
         }

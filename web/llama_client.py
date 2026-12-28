@@ -143,15 +143,12 @@ def build_mock_reply(prompt: str, model: str = "vimind-176m") -> str:
 
     if any(k in p for k in ["làm được gì", "cấu hình", "giới thiệu", "who are you", "what can you do", "vimind"]):
         return (
-            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu (from scratch), "
-            "hiện đang chạy phản hồi **Mock Data** cho stack **llama.cpp (`llama-server`)**.\n\n"
+            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu (from scratch).\n\n"
             "Tôi được thiết kế để hỗ trợ các tác vụ:\n"
             "- Trả lời câu hỏi và giải thích kiến thức bằng tiếng Việt & tiếng Anh.\n"
             "- Viết, sửa lỗi và giải thích mã nguồn Python.\n"
-            "- Giải các bài toán đại số, logic từng bước.\n"
-            "- Kết nối tới `llama-server` (local hoặc cloud) qua API key do admin cấu hình.\n\n"
-            f"Cấu hình mặc định hiện tại: model `{model}`, `max_model_len=1024`. "
-            "Nhấn **Xem thông số llama.cpp** bên dưới để xem hướng dẫn kết nối."
+            "- Giải các bài toán đại số, logic từng bước.\n\n"
+            "Hãy gửi câu hỏi của bạn để bắt đầu nhé!"
         )
 
     if any(k in p for k in ["binary search", "python", "code", "hàm", "thuật toán", "sort", "lập trình"]):
@@ -176,8 +173,7 @@ def build_mock_reply(prompt: str, model: str = "vimind-176m") -> str:
             "```\n\n"
             "**Giải thích nhanh:**\n"
             "- Mỗi vòng lặp chia đôi không gian tìm kiếm dựa vào phần tử ở giữa `mid`.\n"
-            "- Dùng `left + (right - left) // 2` là thói quen tốt để tránh tràn số ở các ngôn ngữ khác.\n\n"
-            "> *(Mock response — sẵn sàng thay bằng output thực từ `vimind-176m` qua `llama-server`)*"
+            "- Dùng `left + (right - left) // 2` là thói quen tốt để tránh tràn số ở các ngôn ngữ khác."
         )
 
     if any(k in p for k in ["3x + 7 = 22", "phương trình", "toán", "solve", "equation", "math", "tính"]):
@@ -190,36 +186,26 @@ def build_mock_reply(prompt: str, model: str = "vimind-176m") -> str:
             "2. Chia cả hai vế cho `3`:\n"
             "   `x = 15 / 3`\n"
             "   `x = 5`\n\n"
-            "**Kiểm tra lại:** `3(5) + 7 = 15 + 7 = 22` (chính xác!).\n\n"
-            "> *(Phản hồi giả lập cho dữ liệu `finemath-4plus` — sẵn sàng nối `llama-server`)*"
+            "**Kiểm tra lại:** `3(5) + 7 = 15 + 7 = 22` (chính xác!)."
         )
 
     if re.search(r"^(hi|hello|chào|xin chào|hey)\b", p):
         return (
             "Xin chào! Mình là **ViMind**.\n\n"
-            "Giao diện hiện đang chạy ở chế độ **Mock Data** để bạn trải nghiệm luồng chat, streaming và quản lý hội thoại. "
-            "Khi bạn bật `llama-server` (local hoặc cloud), admin chỉ cần cấu hình URL và API key trong **Cài đặt** là dùng được ngay!"
+            "Mình có thể hỗ trợ giải thích kiến thức, viết code Python và giải toán từng bước. Bạn cần mình giúp gì hôm nay?"
         )
 
     is_english = bool(re.match(r"^[a-z0-9\s.,?!'\"()\-:;]+$", p))
     if is_english:
         return (
             f"You asked: *\"{prompt.strip()}\"*\n\n"
-            "This is a **mock streaming response** from the ViMind Web UI. "
-            f"The frontend and FastAPI gateway are unified for `llama.cpp` (`llama-server`, `model={model}`). "
-            "An admin can configure the server URL and API key at runtime without redeploying the frontend.\n\n"
-            "- **Context window:** `1024` tokens\n"
-            "- **Inference stack:** `llama.cpp` (`llama-server` OpenAI-compatible API)"
+            "I'm **ViMind** — a compact 176M bilingual language model. "
+            "Try asking me to write Python code or solve a step-by-step math equation!"
         )
 
     return (
         f"Bạn vừa hỏi: *\"{prompt.strip()}\"*\n\n"
-        "Hiện tại phản hồi này được tạo từ **Mock Data** để mô phỏng tốc độ stream và bố cục hội thoại của **ViMind**.\n\n"
-        "Các thành phần đã sẵn sàng cho **llama.cpp (`llama-server`)**:\n"
-        f"- **Model mặc định:** `{model}` (`176M` GGUF)\n"
-        "- **Streaming protocol:** Server-Sent Events (SSE) chuẩn OpenAI `/v1/chat/completions`\n"
-        "- **Tham số sampling:** `temperature=0.6`, `top_p=0.9`, `top_k=40`, `repeat_penalty=1.15`\n\n"
-        "Bạn có thể thử hỏi về *Python code*, *giải toán*, hoặc bấm **Xem thông số llama.cpp** để xem chi tiết."
+        "Tôi là **ViMind**. Hiện bạn đang dùng bản xem trước nhanh — hãy thử hỏi về *Python code* hoặc *giải toán* nhé!"
     )
 
 
