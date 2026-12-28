@@ -1,12 +1,12 @@
 # Static SPA assets
 
-Static SPA assets serve the web chat HTML shell, JavaScript client, stylesheet, and brand icon with the expected MIME types and core `llama.cpp` / admin DOM handles.
+Static SPA assets serve the minimal single-page chat HTML shell, JavaScript client, stylesheet, and brand icon with zero inference engine or admin strings leaked to the page.
 
 ## Sub-features
 
-- `index-html` serves `GET /` as `text/html` containing `chat-input`, `send-btn`, `theme-toggle-btn`, `settings-modal`, `inference-modal`, `setting-admin-token`, and `setting-base-url`.
-- `app-js` serves `GET /static/app.js` containing `vimind_chat_state_v1`, `/api/chat/completions`, `streamAssistantReply`, and `/api/admin/inference`.
-- `styles-css` serves `GET /static/styles.css` containing `mode-live`.
+- `index-html` serves `GET /` as `text/html` containing `chat-input`, `send-btn`, `theme-toggle-btn`, and `settings-modal`, and omitting `llama.cpp`, `llama-server`, `vllm`, `inference-modal`, `device-status-pill`, and `setting-admin-token`.
+- `app-js` serves `GET /static/app.js` containing `vimind_chat_state_v1`, `/api/chat/completions`, `streamAssistantReply`, and `VIMIND_API_BASE`.
+- `styles-css` serves `GET /static/styles.css` as `text/css`.
 - `brand-icon` serves `GET /assets/icon.png` as `image/png`.
 
 ## How to get to it (user POV)
@@ -20,7 +20,7 @@ Preconditions:
 - Isolated server launched via `verify_vimind.py launch --run-id "$RUN_ID" --port 18080`.
 - `verify_vimind.py doctor --run-id "$RUN_ID"` exits `0`.
 
-- **Fetch and inspect assets.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature static-assets`. Exit code `0` and `static-assets.json` show `"ok": true` with zero `missing_markers`.
+- **Fetch and inspect assets.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature static-assets`. Exit code `0` and `static-assets.json` show `"ok": true`, zero `missing_markers`, and zero `leaked_markers`.
 
 ## Gotchas
 

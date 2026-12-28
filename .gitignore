@@ -7,3 +7,4 @@ __pycache__/
 Thumbs.db
 web/assets/light-chat.webp
 web/assets/dark-chat.webp
+web/dist/

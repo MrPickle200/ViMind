@@ -196,7 +196,11 @@ def _parse_sse(raw_text: str) -> tuple[list[dict[str, Any]], bool]:
 
 
 def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
-    h = httpx.get(f"{base_url}/api/health", timeout=5.0)
+    h = httpx.get(
+        f"{base_url}/api/health",
+        headers={"Origin": "https://vimind.tech"},
+        timeout=5.0,
+    )
     m = httpx.get(f"{base_url}/api/models", timeout=5.0)
     h_body = h.json()
     m_body = m.json()
@@ -204,24 +208,25 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
     no_secret_leak = (
         "base_url" not in h_body
         and "api_key" not in h_body
-        and "base_url" not in h_body.get("inference_defaults", {})
-        and "api_key" not in h_body.get("inference_defaults", {})
+        and "launch_command" not in h_body
     )
+    cors_ok = h.headers.get("access-control-allow-origin") == "https://vimind.tech"
     passed = (
         h.status_code == 200
         and h_body.get("ok") is True
         and h_body.get("app") == "ViMind"
-        and "llama-server" in h_body.get("launch_command", "")
         and no_secret_leak
+        and cors_ok
         and m.status_code == 200
-        and "vimind-llama-server" in model_ids
-        and len(model_ids) >= 3
+        and "vimind-176m" in model_ids
+        and len(model_ids) >= 2
     )
     record = {
         "feature": "health-and-models",
         "ok": passed,
         "health_status": h.status_code,
         "no_secret_leak": no_secret_leak,
+        "cors_origin": h.headers.get("access-control-allow-origin"),
         "health": h_body,
         "models_status": m.status_code,
         "models": m_body,
@@ -350,15 +355,13 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
                 "send-btn",
                 "theme-toggle-btn",
                 "settings-modal",
-                "inference-modal",
-                "setting-admin-token",
-                "setting-base-url",
             ],
         ),
-        "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "/api/admin/inference"]),
-        "/static/styles.css": ("text/css", ["mode-live"]),
+        "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE"]),
+        "/static/styles.css": ("text/css", []),
         "/assets/icon.png": ("image/png", []),
     }
+    forbidden_on_index = ["llama.cpp", "llama-server", "vllm", "inference-modal", "device-status-pill", "setting-admin-token"]
     results: dict[str, Any] = {}
     all_ok = True
     for path, (expected_ct, markers) in targets.items():
@@ -366,7 +369,8 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         ct = r.headers.get("content-type", "")
         text = r.text if "image/" not in expected_ct else ""
         missing = [m for m in markers if m not in text]
-        item_ok = r.status_code == 200 and expected_ct in ct and not missing and len(r.content) > 0
+        leaked = [m for m in forbidden_on_index if m.lower() in text.lower()] if path == "/" else []
+        item_ok = r.status_code == 200 and expected_ct in ct and not missing and not leaked and len(r.content) > 0
         if not item_ok:
             all_ok = False
         results[path] = {
@@ -374,6 +378,7 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
             "content_type": ct,
             "bytes": len(r.content),
             "missing_markers": missing,
+            "leaked_markers": leaked,
             "ok": item_ok,
         }
     record = {"feature": "static-assets", "ok": all_ok, "assets": results}
@@ -429,15 +434,15 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.screenshot(path=str(shot_chat), full_page=False)
         screenshots["chat_streamed"] = str(shot_chat)
 
-        # Open llama.cpp info modal to verify copy & launch command
-        page.locator("#device-status-pill").click()
-        page.locator("#inference-modal").wait_for(state="visible", timeout=5000)
-        modal_text = page.locator("#inference-modal").inner_text()
-        has_llama_spec = "llama-server" in modal_text
-        shot_modal = ev_dir / "ui-inference-modal.png"
+        page.locator("#open-settings-btn").click()
+        page.locator("#settings-modal").wait_for(state="visible", timeout=5000)
+        settings_text = page.locator("#settings-modal").inner_text().lower()
+        body_text = page.locator("body").inner_text().lower()
+        no_engine_ui = all(tok not in body_text and tok not in settings_text for tok in ("llama.cpp", "llama-server", "vllm", "admin token"))
+        shot_modal = ev_dir / "ui-settings-modal.png"
         page.screenshot(path=str(shot_modal), full_page=False)
-        screenshots["inference_modal"] = str(shot_modal)
-        page.locator("[data-close-modal='inference-modal']").click()
+        screenshots["settings_modal"] = str(shot_modal)
+        page.locator("[data-close-modal='settings-modal']").click()
 
         raw_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
         page.reload(wait_until="networkidle", timeout=15000)
@@ -456,7 +461,7 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and toggled_theme == "light"
         and restored_theme == "dark"
         and "x = 5" in assistant_text
-        and has_llama_spec
+        and no_engine_ui
         and persisted
         and len(console_errors) == 0
         and len(page_errors) == 0
@@ -467,7 +472,7 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "welcome_text": welcome_text,
         "themes": {"initial": initial_theme, "toggled": toggled_theme, "restored": restored_theme},
         "reply_contains_solution": "x = 5" in assistant_text,
-        "has_llama_spec": has_llama_spec,
+        "no_engine_ui": no_engine_ui,
         "local_storage_persisted": persisted,
         "console_errors": console_errors,
         "page_errors": page_errors,
