@@ -21,7 +21,7 @@ I mostly use Kaggle T4 GPUs and Colab T4 GPUs (I have extra credits for this tha
 
 ## Installation
 
-Python 3.12+ and an NVIDIA GPU with CUDA are recommended (required for `vllm`).
+Python 3.12+ is recommended. Local and cloud serving both use `llama.cpp` (`llama-server`), so no GPU or `vllm` is required to serve `vimind-176m`.
 
 ```bash
 git clone https://github.com/MrPickle200/ViMind.git
@@ -34,9 +34,6 @@ source .venv/bin/activate      # Linux / macOS
 
 # Install dependencies
 uv pip install -r requirements.txt
-
-# (Optional) Download precompiled FlashInfer kernels for faster startup
-vllm download-kernels
 ```
 
 Whenever you open a new terminal, activate the environment before running commands:
@@ -45,7 +42,7 @@ Whenever you open a new terminal, activate the environment before running comman
 source .venv/bin/activate
 ```
 
-> **WSL2 Note:** If you keep the repository on a Windows drive (e.g. `/mnt/d/...`), place your virtual environment on the Linux filesystem instead of `/mnt/d/.../.venv` to avoid severe 9p filesystem I/O slowdowns when running `torch` and `vllm`:
+> **WSL2 Note:** If you keep the repository on a Windows drive (e.g. `/mnt/d/...`), place your virtual environment, `llama.cpp` build, and `.gguf` weights on the Linux filesystem instead of `/mnt/d/...` to avoid severe 9p filesystem I/O slowdowns:
 > ```bash
 > uv venv --python 3.12 ~/venvs/vimind
 > source ~/venvs/vimind/bin/activate
@@ -73,29 +70,43 @@ Weighted streaming mix (~524M tokens, `max_len=1024`) across math, code, and gen
 
 </div>
 
-A FastAPI-powered web chat UI is available under [`web/`](./web/) (`web/server.py`, `web/vllm_client.py`, and static assets in `web/static/`), supporting both Light and Dark themes, bilingual Vietnamese/English UI, conversation history in `localStorage`, SSE streaming, and sampling controls (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`).
+A FastAPI-powered web chat UI is available under [`web/`](./web/) (`web/server.py`, `web/llama_client.py`, and static assets in `web/static/`), supporting both Light and Dark themes, bilingual Vietnamese/English UI, conversation history in `localStorage`, SSE streaming, sampling controls (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`), and admin-managed dynamic inference URLs with SSRF validation.
 
-### 1. Run in Mock Mode (no GPU / vLLM required)
+### 1. Run in Mock Mode (no GPU / llama-server required)
 
 ```bash
 python3 web/server.py
 ```
 
-Open `http://127.0.0.1:8080`. By default, if no vLLM server is running on port `8000`, the UI runs in **Mock Data** mode with a vLLM OpenAI-compatible placeholder ready.
+Open `http://127.0.0.1:8080`. By default, the gateway runs in **Mock Data** mode without exposing any backend URL or API key to regular clients.
 
-### 2. Run with Live vLLM (`vimind-176m`)
+### 2. Run with Unified `llama.cpp` (`llama-server`)
 
-Start the vLLM OpenAI-compatible server on port `8000`:
+Use the local helper script [`web/start_local.sh`](./web/start_local.sh) to launch both `llama-server` (port `8000`, with API key auth) and the FastAPI web gateway (port `8080`):
 
 ```bash
-python3 -m vllm.entrypoints.openai.api_server \
-  --model MrPickle191/vimind \
-  --served-model-name vimind-176m \
-  --dtype float16 \
-  --max-model-len 1024 \
-  --gpu-memory-utilization 0.45 \
-  --enforce-eager \
-  --port 8000
+export GGUF_MODEL_PATH="$HOME/models/vimind-176m-f16.gguf"
+export LLAMA_SERVER_BIN="$HOME/tools/llama.cpp/build/bin/llama-server"
+export VIMIND_INFERENCE_API_KEY="change-me-local-secret"
+export VIMIND_ADMIN_TOKEN="change-me-admin-token"
+bash web/start_local.sh
 ```
 
-Then start (or refresh) the web UI (`python3 web/server.py`). When `http://127.0.0.1:8000/v1` is reachable, `/api/health` automatically detects the live model and switches the UI to **vLLM** mode using `/v1/completions` (since the continual-trained checkpoint does not include a chat template yet).
+Or start `llama-server` and `web/server.py` separately:
+
+```bash
+llama-server \
+  -m "$GGUF_MODEL_PATH" \
+  -c 1024 \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --alias vimind-176m \
+  --api-key "$VIMIND_INFERENCE_API_KEY"
+
+export VIMIND_BACKEND=llama
+export VIMIND_INFERENCE_URL=http://127.0.0.1:8000/v1
+export VIMIND_INFERENCE_API_KEY="your-secret-key"
+export VIMIND_ALLOW_PRIVATE_INFERENCE_URL=1   # local dev only; keep 0 in production (HTTPS-only + SSRF guard)
+export VIMIND_ADMIN_TOKEN="your-admin-token"
+python3 web/server.py
+```

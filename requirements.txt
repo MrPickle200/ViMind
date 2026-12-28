@@ -1,7 +1,12 @@
-vllm
+fastapi
+uvicorn
+pydantic
+httpx
 torch
 transformers
 tokenizers
 datasets
 huggingface-hub
 openai
+gguf
+sentencepiece
