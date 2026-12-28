@@ -1,0 +1,585 @@
+#!/usr/bin/env python3
+"""Isolated launch, doctor, drive, and cleanup harness for ViMind Web Chat (llama.cpp)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+STATE_ROOT = Path("/tmp")
+DEFAULT_EVIDENCE_ROOT = Path("/tmp/vimind-verify-evidence")
+VERIFY_ADMIN_TOKEN = "vimind-verify-admin-token"
+
+
+def _state_dir(run_id: str) -> Path:
+    return STATE_ROOT / f"vimind-verify-{run_id}"
+
+
+def _state_file(run_id: str) -> Path:
+    return _state_dir(run_id) / "state.json"
+
+
+def _evidence_dir(run_id: str, override: str | None) -> Path:
+    return Path(override) if override else (DEFAULT_EVIDENCE_ROOT / run_id)
+
+
+def _load_state(run_id: str) -> dict[str, Any]:
+    path = _state_file(run_id)
+    if not path.exists():
+        raise SystemExit(f"No state file for run_id={run_id}: {path}")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def cmd_launch(args: argparse.Namespace) -> int:
+    sdir = _state_dir(args.run_id)
+    if _state_file(args.run_id).exists():
+        existing = _load_state(args.run_id)
+        if _pid_alive(int(existing["pid"])):
+            raise SystemExit(
+                f"run_id={args.run_id} already running with pid={existing['pid']} on port={existing['port']}"
+            )
+    sdir.mkdir(parents=True, exist_ok=True)
+    log_path = sdir / "server.log"
+
+    env = os.environ.copy()
+    env["HOST"] = "127.0.0.1"
+    env["PORT"] = str(args.port)
+    env["VIMIND_BACKEND"] = "mock"
+    env["VIMIND_ADMIN_TOKEN"] = VERIFY_ADMIN_TOKEN
+    env["VIMIND_ALLOW_PRIVATE_INFERENCE_URL"] = "0"
+
+    log_fh = log_path.open("w", encoding="utf-8")
+    proc = subprocess.Popen(
+        [sys.executable, str(REPO_ROOT / "web" / "server.py")],
+        cwd=str(REPO_ROOT),
+        env=env,
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    base_url = f"http://127.0.0.1:{args.port}"
+    deadline = time.monotonic() + args.timeout
+    last_err = ""
+    ready = False
+
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            log_fh.close()
+            tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+            raise SystemExit(f"Server exited early with code {proc.returncode}:\n{tail}")
+        try:
+            r = httpx.get(f"{base_url}/api/health", timeout=1.5)
+            if r.status_code == 200:
+                body = r.json()
+                if body.get("ok") is True and body.get("app") == "ViMind":
+                    ready = True
+                    break
+                last_err = f"unexpected health body: {body}"
+        except Exception as exc:
+            last_err = repr(exc)
+        time.sleep(0.25)
+
+    log_fh.close()
+
+    if not ready:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        raise SystemExit(f"Server failed to become ready at {base_url} within {args.timeout}s: {last_err}")
+
+    state = {
+        "run_id": args.run_id,
+        "pid": proc.pid,
+        "port": args.port,
+        "base_url": base_url,
+        "log_path": str(log_path),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    }
+    _write_json(_state_file(args.run_id), state)
+    print(json.dumps({"ok": True, **state}, ensure_ascii=False))
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    state = _load_state(args.run_id)
+    pid = int(state["pid"])
+    base_url = state["base_url"]
+    checks: dict[str, Any] = {}
+    ok = True
+
+    checks["pid_alive"] = _pid_alive(pid)
+    if not checks["pid_alive"]:
+        ok = False
+
+    try:
+        h = httpx.get(f"{base_url}/api/health", timeout=3.0)
+        h_json = h.json() if h.status_code == 200 else {}
+        checks["health"] = {
+            "status": h.status_code,
+            "ok": h_json.get("ok") is True and h_json.get("app") == "ViMind",
+            "mode": h_json.get("mode"),
+        }
+        if not checks["health"]["ok"]:
+            ok = False
+    except Exception as exc:
+        checks["health"] = {"ok": False, "error": repr(exc)}
+        ok = False
+
+    try:
+        m = httpx.get(f"{base_url}/api/models", timeout=3.0)
+        m_json = m.json() if m.status_code == 200 else {}
+        models = m_json.get("models", [])
+        checks["models"] = {"status": m.status_code, "count": len(models), "ok": len(models) > 0}
+        if not checks["models"]["ok"]:
+            ok = False
+    except Exception as exc:
+        checks["models"] = {"ok": False, "error": repr(exc)}
+        ok = False
+
+    try:
+        idx = httpx.get(f"{base_url}/", timeout=3.0)
+        checks["index"] = {
+            "status": idx.status_code,
+            "ok": idx.status_code == 200 and "ViMind" in idx.text,
+        }
+        if not checks["index"]["ok"]:
+            ok = False
+    except Exception as exc:
+        checks["index"] = {"ok": False, "error": repr(exc)}
+        ok = False
+
+    print(json.dumps({"ok": ok, "run_id": args.run_id, "base_url": base_url, "checks": checks}, indent=2))
+    return 0 if ok else 1
+
+
+def _parse_sse(raw_text: str) -> tuple[list[dict[str, Any]], bool]:
+    events: list[dict[str, Any]] = []
+    saw_done = False
+    for block in raw_text.split("\n\n"):
+        line = block.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            saw_done = True
+            continue
+        events.append(json.loads(payload))
+    return events, saw_done
+
+
+def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    h = httpx.get(f"{base_url}/api/health", timeout=5.0)
+    m = httpx.get(f"{base_url}/api/models", timeout=5.0)
+    h_body = h.json()
+    m_body = m.json()
+    model_ids = [item.get("id") for item in m_body.get("models", [])]
+    no_secret_leak = (
+        "base_url" not in h_body
+        and "api_key" not in h_body
+        and "base_url" not in h_body.get("inference_defaults", {})
+        and "api_key" not in h_body.get("inference_defaults", {})
+    )
+    passed = (
+        h.status_code == 200
+        and h_body.get("ok") is True
+        and h_body.get("app") == "ViMind"
+        and "llama-server" in h_body.get("launch_command", "")
+        and no_secret_leak
+        and m.status_code == 200
+        and "vimind-llama-server" in model_ids
+        and len(model_ids) >= 3
+    )
+    record = {
+        "feature": "health-and-models",
+        "ok": passed,
+        "health_status": h.status_code,
+        "no_secret_leak": no_secret_leak,
+        "health": h_body,
+        "models_status": m.status_code,
+        "models": m_body,
+    }
+    _write_json(ev_dir / "health-and-models.json", record)
+    return record
+
+
+def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    # Include spoofed mode/base_url to prove server ignores client overrides
+    req_body = {
+        "messages": [{"role": "user", "content": "Giải phương trình 3x + 7 = 22 từng bước."}],
+        "model": "vimind-176m",
+        "mode": "llama",
+        "base_url": "http://169.254.169.254/latest/meta-data",
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "top_k": 40,
+        "repetition_penalty": 1.15,
+        "max_tokens": 256,
+    }
+    chunks: list[str] = []
+    with httpx.stream("POST", f"{base_url}/api/chat/completions", json=req_body, timeout=30.0) as resp:
+        status = resp.status_code
+        content_type = resp.headers.get("content-type", "")
+        for piece in resp.iter_text():
+            chunks.append(piece)
+    raw_sse = "".join(chunks)
+    (ev_dir / "mock-chat-sse.sse.txt").write_text(raw_sse, encoding="utf-8")
+
+    events, saw_done = _parse_sse(raw_sse)
+    deltas = [e["content"] for e in events if e.get("type") == "delta"]
+    metas = [e for e in events if e.get("type") == "meta"]
+    full_reply = "".join(deltas)
+
+    bad_req = {**req_body, "temperature": 9.9}
+    bad_resp = httpx.post(f"{base_url}/api/chat/completions", json=bad_req, timeout=5.0)
+
+    passed = (
+        status == 200
+        and "text/event-stream" in content_type
+        and len(deltas) > 0
+        and len(metas) == 1
+        and metas[0].get("backend") == "mock"
+        and saw_done
+        and "x = 5" in full_reply
+        and bad_resp.status_code == 422
+    )
+    record = {
+        "feature": "mock-chat-sse",
+        "ok": passed,
+        "status": status,
+        "content_type": content_type,
+        "delta_count": len(deltas),
+        "meta_count": len(metas),
+        "meta": metas[0] if metas else None,
+        "saw_done": saw_done,
+        "client_override_ignored": bool(metas and metas[0].get("backend") == "mock"),
+        "reply_contains_solution": "x = 5" in full_reply,
+        "invalid_temperature_status": bad_resp.status_code,
+    }
+    _write_json(ev_dir / "mock-chat-sse.json", record)
+    return record
+
+
+def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    unauth = httpx.get(f"{base_url}/api/admin/inference", timeout=5.0)
+    wrong = httpx.get(
+        f"{base_url}/api/admin/inference",
+        headers={"Authorization": "Bearer wrong-token"},
+        timeout=5.0,
+    )
+    auth_hdr = {"Authorization": f"Bearer {VERIFY_ADMIN_TOKEN}"}
+    authed_get = httpx.get(f"{base_url}/api/admin/inference", headers=auth_hdr, timeout=5.0)
+    ssrf_metadata = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "llama", "base_url": "http://169.254.169.254/latest/meta-data"},
+        timeout=5.0,
+    )
+    ssrf_loopback = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "llama", "base_url": "http://127.0.0.1:8000/v1"},
+        timeout=5.0,
+    )
+    ssrf_probe = httpx.post(
+        f"{base_url}/api/admin/inference/test",
+        headers=auth_hdr,
+        json={"base_url": "https://127.0.0.1:19999/v1"},
+        timeout=5.0,
+    )
+    get_cfg = authed_get.json().get("config", {}) if authed_get.status_code == 200 else {}
+    masks_key = "api_key" not in get_cfg and "has_api_key" in get_cfg
+
+    passed = (
+        unauth.status_code == 401
+        and wrong.status_code == 403
+        and authed_get.status_code == 200
+        and masks_key
+        and ssrf_metadata.status_code == 400
+        and ssrf_loopback.status_code == 400
+        and ssrf_probe.status_code == 400
+    )
+    record = {
+        "feature": "admin-inference",
+        "ok": passed,
+        "unauth_status": unauth.status_code,
+        "wrong_token_status": wrong.status_code,
+        "authed_get_status": authed_get.status_code,
+        "masks_api_key": masks_key,
+        "ssrf_metadata_status": ssrf_metadata.status_code,
+        "ssrf_loopback_status": ssrf_loopback.status_code,
+        "ssrf_probe_status": ssrf_probe.status_code,
+    }
+    _write_json(ev_dir / "admin-inference.json", record)
+    return record
+
+
+def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    targets = {
+        "/": (
+            "text/html",
+            [
+                "chat-input",
+                "send-btn",
+                "theme-toggle-btn",
+                "settings-modal",
+                "inference-modal",
+                "setting-admin-token",
+                "setting-base-url",
+            ],
+        ),
+        "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "/api/admin/inference"]),
+        "/static/styles.css": ("text/css", ["mode-live"]),
+        "/assets/icon.png": ("image/png", []),
+    }
+    results: dict[str, Any] = {}
+    all_ok = True
+    for path, (expected_ct, markers) in targets.items():
+        r = httpx.get(f"{base_url}{path}", timeout=5.0)
+        ct = r.headers.get("content-type", "")
+        text = r.text if "image/" not in expected_ct else ""
+        missing = [m for m in markers if m not in text]
+        item_ok = r.status_code == 200 and expected_ct in ct and not missing and len(r.content) > 0
+        if not item_ok:
+            all_ok = False
+        results[path] = {
+            "status": r.status_code,
+            "content_type": ct,
+            "bytes": len(r.content),
+            "missing_markers": missing,
+            "ok": item_ok,
+        }
+    record = {"feature": "static-assets", "ok": all_ok, "assets": results}
+    _write_json(ev_dir / "static-assets.json", record)
+    return record
+
+
+def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    from playwright.sync_api import sync_playwright
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+    screenshots: dict[str, str] = {}
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        page = context.new_page()
+        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+
+        page.goto(base_url, wait_until="networkidle", timeout=15000)
+        page.locator("#welcome-view").wait_for(state="visible", timeout=5000)
+        welcome_text = page.locator(".hero-title").inner_text().strip()
+        initial_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
+
+        shot_dark = ev_dir / "ui-welcome-dark.png"
+        page.screenshot(path=str(shot_dark), full_page=False)
+        screenshots["welcome_dark"] = str(shot_dark)
+
+        page.locator("#theme-toggle-btn").click()
+        toggled_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
+        shot_light = ev_dir / "ui-welcome-light.png"
+        page.screenshot(path=str(shot_light), full_page=False)
+        screenshots["welcome_light"] = str(shot_light)
+        page.locator("#theme-toggle-btn").click()
+        restored_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
+
+        prompt = "Giải phương trình bậc nhất 3x + 7 = 22 từng bước."
+        page.locator("#chat-input").fill(prompt)
+        page.locator("#send-btn").click()
+        page.locator(".msg-assistant-body").first.wait_for(state="visible", timeout=10000)
+        page.wait_for_function(
+            """() => {
+                const body = document.querySelector('.msg-assistant-body');
+                const cursor = document.querySelector('.typing-cursor');
+                return body && body.innerText.includes('x = 5') && !cursor;
+            }""",
+            timeout=25000,
+        )
+        assistant_text = page.locator(".msg-assistant-body").first.inner_text()
+        shot_chat = ev_dir / "ui-chat-streamed.png"
+        page.screenshot(path=str(shot_chat), full_page=False)
+        screenshots["chat_streamed"] = str(shot_chat)
+
+        # Open llama.cpp info modal to verify copy & launch command
+        page.locator("#device-status-pill").click()
+        page.locator("#inference-modal").wait_for(state="visible", timeout=5000)
+        modal_text = page.locator("#inference-modal").inner_text()
+        has_llama_spec = "llama-server" in modal_text
+        shot_modal = ev_dir / "ui-inference-modal.png"
+        page.screenshot(path=str(shot_modal), full_page=False)
+        screenshots["inference_modal"] = str(shot_modal)
+        page.locator("[data-close-modal='inference-modal']").click()
+
+        raw_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
+        page.reload(wait_until="networkidle", timeout=15000)
+        reloaded_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
+        persisted = bool(
+            raw_state
+            and reloaded_state
+            and "3x + 7 = 22" in reloaded_state
+            and "x = 5" in reloaded_state
+        )
+        browser.close()
+
+    passed = (
+        bool(welcome_text)
+        and initial_theme == "dark"
+        and toggled_theme == "light"
+        and restored_theme == "dark"
+        and "x = 5" in assistant_text
+        and has_llama_spec
+        and persisted
+        and len(console_errors) == 0
+        and len(page_errors) == 0
+    )
+    record = {
+        "feature": "browser-ui",
+        "ok": passed,
+        "welcome_text": welcome_text,
+        "themes": {"initial": initial_theme, "toggled": toggled_theme, "restored": restored_theme},
+        "reply_contains_solution": "x = 5" in assistant_text,
+        "has_llama_spec": has_llama_spec,
+        "local_storage_persisted": persisted,
+        "console_errors": console_errors,
+        "page_errors": page_errors,
+        "screenshots": screenshots,
+    }
+    _write_json(ev_dir / "browser-ui.json", record)
+    return record
+
+
+FEATURES = {
+    "health-and-models": _drive_health_and_models,
+    "mock-chat-sse": _drive_mock_chat_sse,
+    "admin-inference": _drive_admin_inference,
+    "static-assets": _drive_static_assets,
+    "browser-ui": _drive_browser_ui,
+}
+
+
+def cmd_drive(args: argparse.Namespace) -> int:
+    state = _load_state(args.run_id)
+    base_url = state["base_url"]
+    ev_dir = _evidence_dir(args.run_id, args.evidence_dir)
+    ev_dir.mkdir(parents=True, exist_ok=True)
+
+    selected = list(FEATURES.keys()) if args.feature == "all" else [args.feature]
+    outcomes = [FEATURES[name](base_url, ev_dir) for name in selected]
+    all_ok = all(item["ok"] for item in outcomes)
+
+    summary = {
+        "ok": all_ok,
+        "run_id": args.run_id,
+        "base_url": base_url,
+        "evidence_dir": str(ev_dir),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "features": {item["feature"]: item["ok"] for item in outcomes},
+    }
+    _write_json(ev_dir / "summary.json", summary)
+    print(json.dumps(summary, indent=2, ensure_ascii=False))
+    return 0 if all_ok else 1
+
+
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    sdir = _state_dir(args.run_id)
+    sfile = _state_file(args.run_id)
+    stopped_pid = None
+    if sfile.exists():
+        state = json.loads(sfile.read_text(encoding="utf-8"))
+        pid = int(state["pid"])
+        stopped_pid = pid
+        if _pid_alive(pid):
+            try:
+                os.killpg(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and _pid_alive(pid):
+                time.sleep(0.1)
+            if _pid_alive(pid):
+                try:
+                    os.killpg(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    if sdir.exists():
+        for child in sorted(sdir.rglob("*"), reverse=True):
+            if child.is_file() or child.is_symlink():
+                child.unlink()
+            elif child.is_dir():
+                child.rmdir()
+        sdir.rmdir()
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "run_id": args.run_id,
+                "stopped_pid": stopped_pid,
+                "removed_state_dir": str(sdir),
+                "evidence_preserved_under": str(DEFAULT_EVIDENCE_ROOT / args.run_id),
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="ViMind verification harness")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_launch = sub.add_parser("launch")
+    p_launch.add_argument("--run-id", required=True)
+    p_launch.add_argument("--port", type=int, default=18080)
+    p_launch.add_argument("--timeout", type=float, default=15.0)
+    p_launch.set_defaults(func=cmd_launch)
+
+    p_doc = sub.add_parser("doctor")
+    p_doc.add_argument("--run-id", required=True)
+    p_doc.set_defaults(func=cmd_doctor)
+
+    p_drive = sub.add_parser("drive")
+    p_drive.add_argument("--run-id", required=True)
+    p_drive.add_argument("--feature", choices=["all", *FEATURES.keys()], default="all")
+    p_drive.add_argument("--evidence-dir", default=None)
+    p_drive.set_defaults(func=cmd_drive)
+
+    p_clean = sub.add_parser("cleanup")
+    p_clean.add_argument("--run-id", required=True)
+    p_clean.set_defaults(func=cmd_cleanup)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
