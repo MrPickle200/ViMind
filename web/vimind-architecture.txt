@@ -1,0 +1,42 @@
+                        ┌──────────────────────────────────────────────┐
+                        │               vimind.tech                    │
+                        │      (Domain & DNS qua Cloudflare)           │
+                        └──────────────────────┬───────────────────────┘
+                                               │
+                                               ▼
+┌─────────────┐    vimind.tech      ┌──────────────────────────────────────────┐
+│  Người dùng │ ──────────────────► │               CLOUDFLARE                 │
+│ (Trình duyệt)                     │   (DNS + SSL + DDoS + Tunnel)            │
+└─────────────┘                     └───┬──────────────────┬───────────────────┘
+                                        │                  │
+                       vimind.tech      │  api.vimind.tech │
+                                        ▼                  ▼
+                               ┌──────────────┐   ┌──────────────────┐
+                               │  CF PAGES /  │   │      RENDER      │
+                               │    VERCEL    │   │ (FastAPI Backend)│
+                               │  (Frontend)  │   │ Auth, SSRF guard,│
+                               └──────────────┘   │ SSE proxy & mock │
+                                                  └────┬────────┬────┘
+                                                       │        │
+                                      Admin config     │        │ HTTPS + Bearer API key
+                                      (URL, mode, key) │        │ (URL do admin cấu hình,
+                                                       ▼        │  không nhận từ client)
+                                               ┌──────────────┐ ▼
+                                               │   SUPABASE   │ ┌────────────────────┐
+                                               │  (Optional)  │ │   llama.cpp Node   │
+                                               │ Config/Auth  │ │   (llama-server)   │
+                                               └──────────────┘ │  Local / Cloud /   │
+                                                                │  Kaggle + Tunnel   │
+                                                                └─────────▲──────────┘
+                                                                          │
+                                 ┌─────────────────────┐                  │
+                                 │  Admin Dashboard /  │──────────────────┘
+                                 │  Settings (Auth)    │  Đổi URL động & test kết nối
+                                 └─────────────────────┘
+
+Ghi chú vận hành:
+- Đồng bộ một inference stack duy nhất: llama.cpp (llama-server, chuẩn OpenAI API) cho cả local và cloud.
+- Client thường gọi POST /api/chat/completions KHÔNG truyền base_url hay api_key.
+- Endpoint /api/admin/inference yêu cầu VIMIND_ADMIN_TOKEN và kiểm tra SSRF trước khi lưu/gọi URL.
+- Khi llama-server offline hoặc đang khởi động lại, backend giữ chế độ mock hoặc trả SSE error kèm [DONE].
+- Public GET /api/health chỉ trả trạng thái online/mode và tên model, không tiết lộ base_url hay api_key.

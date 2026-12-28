@@ -63,7 +63,7 @@
             </span>
             <span class="user-name">User</span>
           </div>
-          <button id="open-params-btn" class="icon-btn" type="button" title="Tham số vLLM & Sampling" aria-label="Mở tham số">
+          <button id="open-params-btn" class="icon-btn" type="button" title="Tham số llama.cpp & Sampling" aria-label="Mở tham số">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="21" x2="4" y2="14" />
               <line x1="4" y1="10" x2="4" y2="3" />
@@ -113,7 +113,7 @@
             </svg>
           </button>
 
-          <button id="device-status-pill" class="device-pill" type="button" title="Xem thông tin vLLM">
+          <button id="device-status-pill" class="device-pill" type="button" title="Xem thông tin llama.cpp">
             <span id="device-dot" class="status-dot"></span>
             <span id="device-label">Mô phỏng</span>
           </button>
@@ -216,64 +216,61 @@
     </main>
   </div>
 
-  <!-- vLLM Info / Placeholder Modal -->
-  <div id="vllm-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="vllm-modal-title">
+  <!-- llama.cpp Info Modal -->
+  <div id="inference-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="inference-modal-title">
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="vllm-modal-title">Thông số vLLM &amp; Placeholder Backend</h2>
-          <p class="modal-subtitle">Cấu hình tương thích OpenAI API cho ViMind 176M</p>
+          <h2 id="inference-modal-title">Thông số llama.cpp (llama-server)</h2>
+          <p class="modal-subtitle">Backend thống nhất OpenAI API cho cả local và cloud</p>
         </div>
-        <button class="modal-close-btn" data-close-modal="vllm-modal" type="button" aria-label="Đóng">&times;</button>
+        <button class="modal-close-btn" data-close-modal="inference-modal" type="button" aria-label="Đóng">&times;</button>
       </div>
 
       <div class="modal-body">
         <div class="spec-grid">
           <div class="spec-item">
             <span class="spec-label">Chế độ hiện tại</span>
-            <span id="vllm-spec-mode" class="spec-value">Mock Data (Placeholder)</span>
+            <span id="inference-spec-mode" class="spec-value">Mock Data</span>
           </div>
           <div class="spec-item">
-            <span class="spec-label">Endpoint Placeholder</span>
-            <code id="vllm-spec-url" class="spec-value mono">http://127.0.0.1:8000/v1</code>
+            <span class="spec-label">Inference Stack</span>
+            <code class="spec-value mono">llama.cpp (llama-server)</code>
           </div>
           <div class="spec-item">
-            <span class="spec-label">Served Model</span>
-            <code id="vllm-spec-model" class="spec-value mono">vimind-176m</code>
+            <span class="spec-label">Model</span>
+            <code id="inference-spec-model" class="spec-value mono">vimind-176m</code>
           </div>
           <div class="spec-item">
-            <span class="spec-label">Max Model Len / Dtype</span>
-            <span class="spec-value mono">1024 tokens · float16</span>
+            <span class="spec-label">Context Window</span>
+            <span class="spec-value mono">1024 tokens</span>
           </div>
           <div class="spec-item">
             <span class="spec-label">Last Generation</span>
-            <span id="vllm-spec-telemetry" class="spec-value mono">Chưa có dữ liệu</span>
+            <span id="inference-spec-telemetry" class="spec-value mono">Chưa có dữ liệu</span>
           </div>
           <div class="spec-item">
             <span class="spec-label">Sampling Defaults</span>
-            <span id="vllm-spec-sampling" class="spec-value mono">temp 0.6 · top_p 0.9 · top_k 40</span>
+            <span id="inference-spec-sampling" class="spec-value mono">temp 0.6 · top_p 0.9 · top_k 40</span>
           </div>
         </div>
 
         <div class="code-box">
           <div class="code-box-head">
-            <span>Lệnh khởi chạy vLLM server (theo export-serve.ipynb)</span>
-            <button id="copy-vllm-cmd-btn" class="mini-btn" type="button">Sao chép</button>
+            <span>Lệnh khởi chạy llama-server (local / cloud)</span>
+            <button id="copy-launch-cmd-btn" class="mini-btn" type="button">Sao chép</button>
           </div>
-          <pre id="vllm-launch-cmd"><code>python -m vllm.entrypoints.openai.api_server \
-  --model MrPickle191/vimind \
-  --served-model-name vimind-176m \
-  --dtype float16 \
-  --max-model-len 1024 \
-  --port 8000</code></pre>
+          <pre id="inference-launch-cmd"><code>llama-server \
+  -m vimind-176m.gguf \
+  -c 1024 \
+  --host 127.0.0.1 \
+  --port 8000 \
+  --api-key "$VIMIND_INFERENCE_API_KEY"</code></pre>
         </div>
-
-        <div id="vllm-probe-result" class="probe-result hidden"></div>
       </div>
 
       <div class="modal-footer">
-        <button id="probe-vllm-btn" class="btn-secondary" type="button">Kiểm tra kết nối vLLM</button>
-        <button id="open-settings-from-vllm" class="btn-primary" type="button">Mở Cài đặt kết nối</button>
+        <button id="open-settings-from-inference" class="btn-primary" type="button">Mở Cài đặt &amp; Admin</button>
       </div>
     </div>
   </div>
@@ -283,8 +280,8 @@
     <div class="modal-card">
       <div class="modal-header">
         <div>
-          <h2 id="settings-modal-title" data-i18n="settingsTitle">Cài đặt &amp; Tham số vLLM</h2>
-          <p class="modal-subtitle" data-i18n="settingsSubtitle">Tùy chỉnh giao diện, nguồn phản hồi và sampling</p>
+          <h2 id="settings-modal-title" data-i18n="settingsTitle">Cài đặt &amp; Tham số llama.cpp</h2>
+          <p class="modal-subtitle" data-i18n="settingsSubtitle">Tùy chỉnh giao diện, sampling và cấu hình server (Admin)</p>
         </div>
         <button class="modal-close-btn" data-close-modal="settings-modal" type="button" aria-label="Đóng">&times;</button>
       </div>
@@ -310,33 +307,47 @@
 
         <div class="form-row-2">
           <div class="form-field">
-            <label for="setting-mode">Backend Mode</label>
-            <select id="setting-mode">
-              <option value="mock">Mock Data (Placeholder)</option>
-              <option value="vllm">vLLM OpenAI Server</option>
-            </select>
+            <label for="setting-admin-token">Admin Token (chỉ để đổi URL server)</label>
+            <input id="setting-admin-token" type="password" autocomplete="off" placeholder="VIMIND_ADMIN_TOKEN" />
           </div>
 
           <div class="form-field">
-            <label for="setting-api-type">vLLM API Endpoint</label>
-            <select id="setting-api-type">
-              <option value="chat">/v1/chat/completions</option>
-              <option value="completions">/v1/completions (Base Model)</option>
+            <label for="setting-mode">Backend Mode (Admin)</label>
+            <select id="setting-mode">
+              <option value="mock">Mock Data</option>
+              <option value="llama">llama.cpp (llama-server)</option>
             </select>
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="form-field">
-            <label for="setting-base-url">vLLM Base URL</label>
-            <input id="setting-base-url" type="url" value="http://127.0.0.1:8000/v1" />
+            <label for="setting-api-type">API Endpoint (Admin)</label>
+            <select id="setting-api-type">
+              <option value="chat">/v1/chat/completions</option>
+              <option value="completions">/v1/completions</option>
+            </select>
           </div>
 
           <div class="form-field">
-            <label for="setting-model-id">Served Model ID</label>
+            <label for="setting-model-id">Model ID (Admin)</label>
             <input id="setting-model-id" type="text" value="vimind-176m" />
           </div>
         </div>
+
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="setting-base-url">llama-server Base URL (Admin)</label>
+            <input id="setting-base-url" type="url" placeholder="https://inference.vimind.tech/v1" />
+          </div>
+
+          <div class="form-field">
+            <label for="setting-api-key">Inference API Key (Admin)</label>
+            <input id="setting-api-key" type="password" autocomplete="off" placeholder="Để trống nếu giữ nguyên key cũ" />
+          </div>
+        </div>
+
+        <div id="inference-probe-result" class="probe-result hidden"></div>
 
         <div class="sliders-section">
           <div class="slider-item">
@@ -382,6 +393,7 @@
       </div>
 
       <div class="modal-footer">
+        <button id="probe-inference-btn" class="btn-secondary" type="button">Test URL (Admin)</button>
         <button id="reset-settings-btn" class="btn-secondary" type="button">Khôi phục mặc định</button>
         <button id="save-settings-btn" class="btn-primary" type="button">Lưu cài đặt</button>
       </div>
