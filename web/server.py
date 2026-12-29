@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
 import sys
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
 import uvicorn
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +31,8 @@ from web.llama_client import (
     stream_mock_completion,
     validate_inference_url,
 )
+from web.store import BackendKind, ChatTurnRecord, create_chat_store
+from web.traffic import fetch_cloudflare_traffic
 
 WEB_DIR = Path(__file__).resolve().parent
 STATIC_DIR = WEB_DIR / "static"
@@ -93,6 +97,7 @@ def _load_initial_config() -> InferenceConfig:
 
 
 ACTIVE_CONFIG = _load_initial_config()
+CHAT_STORE = create_chat_store()
 
 app = FastAPI(title="ViMind Web Chat", version="1.0.0")
 
@@ -123,18 +128,12 @@ class ChatMessage(BaseModel):
 class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     model: str = DEFAULT_INFERENCE_CONFIG.model
-    server_url: str = ""
-    api_key: str | None = None
+    session_id: str = Field(default="", max_length=128)
     temperature: float = Field(default=DEFAULT_INFERENCE_CONFIG.temperature, ge=0.0, le=2.0)
     top_p: float = Field(default=DEFAULT_INFERENCE_CONFIG.top_p, ge=0.05, le=1.0)
     top_k: int = Field(default=DEFAULT_INFERENCE_CONFIG.top_k, ge=1, le=200)
     repetition_penalty: float = Field(default=DEFAULT_INFERENCE_CONFIG.repetition_penalty, ge=0.8, le=2.0)
     max_tokens: int = Field(default=DEFAULT_INFERENCE_CONFIG.max_tokens, ge=16, le=2048)
-
-
-class SettingsInferenceUpdate(BaseModel):
-    server_url: str = ""
-    api_key: str | None = None
 
 
 class AdminInferenceUpdate(BaseModel):
@@ -170,6 +169,12 @@ def _require_admin(authorization: str | None) -> None:
 @app.get("/", include_in_schema=False)
 async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/", include_in_schema=False)
+async def admin_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "admin.html")
 
 
 @app.get("/api/health")
@@ -249,7 +254,28 @@ async def update_admin_inference(
         repetition_penalty=ACTIVE_CONFIG.repetition_penalty,
         max_tokens=ACTIVE_CONFIG.max_tokens,
     )
+    _append_config_log("admin_ui", clean_url or "mock", new_api_key)
     return JSONResponse({"ok": True, "config": ACTIVE_CONFIG.admin_summary()})
+
+
+@app.get("/api/admin/traffic")
+async def get_admin_traffic(
+    days: int = Query(default=7),
+    authorization: str | None = Header(default=None),
+) -> JSONResponse:
+    _require_admin(authorization)
+    clamped_days = max(1, min(30, days))
+    storage_summary, cloudflare_summary = await asyncio.gather(
+        asyncio.to_thread(CHAT_STORE.summarize, days=clamped_days),
+        asyncio.to_thread(fetch_cloudflare_traffic, days=clamped_days),
+    )
+    return JSONResponse(
+        {
+            "ok": True,
+            "storage": storage_summary,
+            "cloudflare": cloudflare_summary,
+        }
+    )
 
 
 @app.post("/api/admin/inference/test")
@@ -267,67 +293,13 @@ async def test_admin_inference(
     return JSONResponse(probe_llama_server(clean_url, api_key=key))
 
 
-@app.put("/api/settings/inference")
-async def save_settings_inference(
-    req: SettingsInferenceUpdate,
-    authorization: str | None = Header(default=None),
-) -> JSONResponse:
-    """Update active inference URL/key when local UI config is enabled or admin auth passes."""
-    global ACTIVE_CONFIG
-    if os.getenv("VIMIND_ALLOW_UI_CONFIG", "0") != "1":
-        _require_admin(authorization)
-
-    raw_url = req.server_url.strip()
-    if raw_url:
-        try:
-            clean_url = validate_inference_url(raw_url, allow_private=_allow_private_urls())
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        mode: Literal["mock", "llama"] = "llama"
-    else:
-        clean_url = ""
-        mode = "mock"
-
-    new_api_key = ACTIVE_CONFIG.api_key if req.api_key is None else req.api_key.strip()
-    ACTIVE_CONFIG = InferenceConfig(
-        mode=mode,
-        base_url=clean_url,
-        api_key=new_api_key,
-        model=ACTIVE_CONFIG.model,
-        api_type=ACTIVE_CONFIG.api_type,
-        max_model_len=ACTIVE_CONFIG.max_model_len,
-        temperature=ACTIVE_CONFIG.temperature,
-        top_p=ACTIVE_CONFIG.top_p,
-        top_k=ACTIVE_CONFIG.top_k,
-        repetition_penalty=ACTIVE_CONFIG.repetition_penalty,
-        max_tokens=ACTIVE_CONFIG.max_tokens,
-    )
-    _append_config_log("settings_ui", clean_url or "mock", new_api_key)
-    return JSONResponse({"ok": True, "mode": mode, "has_api_key": bool(new_api_key)})
-
-
 @app.post("/api/chat/completions")
 async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
-    raw_server_url = req.server_url.strip()
-    if raw_server_url:
-        try:
-            target_url = validate_inference_url(raw_server_url, allow_private=_allow_private_urls())
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        mode: Literal["mock", "llama"] = "llama"
-        # Only forward the server API key when calling the configured server origin itself.
-        same_target = target_url.rstrip("/") == ACTIVE_CONFIG.base_url.rstrip("/")
-        if req.api_key is not None and req.api_key.strip():
-            api_key = req.api_key.strip()
-        else:
-            api_key = ACTIVE_CONFIG.api_key if same_target else ""
-        effective_model = ACTIVE_CONFIG.model if same_target else req.model
-        _append_config_log("chat_request", target_url, api_key)
-    else:
-        target_url = ACTIVE_CONFIG.base_url
-        mode = ACTIVE_CONFIG.mode
-        api_key = ACTIVE_CONFIG.api_key
-        effective_model = ACTIVE_CONFIG.model if mode == "llama" else req.model
+    target_url = ACTIVE_CONFIG.base_url
+    mode = ACTIVE_CONFIG.mode
+    api_key = ACTIVE_CONFIG.api_key
+    effective_model = ACTIVE_CONFIG.model if mode == "llama" else req.model
+    session_id = req.session_id.strip() or str(uuid.uuid4())
 
     cfg = InferenceConfig(
         mode=mode,
@@ -343,32 +315,62 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
         max_tokens=req.max_tokens,
     )
     msg_dicts = [m.model_dump() for m in req.messages]
+    user_prompt = next(
+        (m["content"] for m in reversed(msg_dicts) if m.get("role") == "user"),
+        "",
+    )
 
     async def event_stream():
         emitted_delta = False
+        assistant_chunks: list[str] = []
+        meta_info: dict[str, object] = {}
+        final_backend: BackendKind = cfg.mode
+        fallback_reason: str | None = None
+
+        def _capture_and_enrich(item: dict) -> dict:
+            nonlocal final_backend, fallback_reason
+            item_type = item.get("type")
+            if item_type == "delta":
+                assistant_chunks.append(str(item.get("content") or ""))
+                return item
+            if item_type == "meta":
+                enriched = {**item, "session_id": session_id}
+                meta_info.update(enriched)
+                raw_backend = enriched.get("backend")
+                if raw_backend in ("mock", "llama", "fallback", "error"):
+                    final_backend = raw_backend
+                if enriched.get("fallback_reason"):
+                    fallback_reason = str(enriched["fallback_reason"])
+                return enriched
+            return item
+
         try:
             if cfg.mode == "llama":
                 try:
                     async for item in stream_llama_completion(msg_dicts, cfg):
                         if item.get("type") == "delta":
                             emitted_delta = True
-                        yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                        yield f"data: {json.dumps(_capture_and_enrich(item), ensure_ascii=False)}\n\n"
                     return
                 except Exception as exc:
                     if emitted_delta:
                         raise
+                    fallback_reason = exc.__class__.__name__
+                    final_backend = "fallback"
                     async for item in stream_mock_completion(msg_dicts, cfg):
                         if item.get("type") == "meta":
                             item = {
                                 **item,
                                 "backend": "fallback",
-                                "fallback_reason": exc.__class__.__name__,
+                                "fallback_reason": fallback_reason,
                             }
-                        yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                        yield f"data: {json.dumps(_capture_and_enrich(item), ensure_ascii=False)}\n\n"
                     return
             async for item in stream_mock_completion(msg_dicts, cfg):
-                yield f"data: {json.dumps(item, ensure_ascii=False)}\n\n"
+                yield f"data: {json.dumps(_capture_and_enrich(item), ensure_ascii=False)}\n\n"
         except Exception as exc:
+            final_backend = "error"
+            fallback_reason = exc.__class__.__name__
             err_payload = {
                 "type": "error",
                 "message": (
@@ -378,6 +380,27 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
             }
             yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n"
         finally:
+            try:
+                raw_tokens = meta_info.get("tokens")
+                raw_latency = meta_info.get("latency_ms")
+                raw_tps = meta_info.get("tok_per_sec")
+                record = ChatTurnRecord(
+                    session_id=session_id,
+                    model=str(meta_info.get("model") or effective_model),
+                    backend=final_backend,
+                    user_content=user_prompt,
+                    assistant_content="".join(assistant_chunks),
+                    tokens=int(raw_tokens) if isinstance(raw_tokens, (int, float)) else None,
+                    latency_ms=int(raw_latency) if isinstance(raw_latency, (int, float)) else None,
+                    tok_per_sec=float(raw_tps) if isinstance(raw_tps, (int, float)) else None,
+                    fallback_reason=fallback_reason,
+                )
+                await asyncio.to_thread(CHAT_STORE.record_turn, record)
+            except Exception as store_exc:
+                print(
+                    f"[vimind] warn: failed to record chat turn ({store_exc.__class__.__name__}): {store_exc}",
+                    file=sys.stderr,
+                )
             yield "data: [DONE]\n\n"
 
     return StreamingResponse(

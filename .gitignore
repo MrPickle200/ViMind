@@ -10,3 +10,4 @@ web/assets/dark-chat.webp
 web/dist/
 .env
 web/inference-config.log
+web/data/
