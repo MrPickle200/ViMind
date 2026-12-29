@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import math
 import re
 import socket
 import time
@@ -15,6 +16,90 @@ import httpx
 from openai import AsyncOpenAI
 
 _METADATA_NET = ipaddress.ip_network("169.254.0.0/16")
+MAX_MESSAGE_CHARS = 4000
+MAX_MESSAGES = 40
+
+
+class ContextOverflowError(ValueError):
+    """Raised when the required message(s) exceed the model context window."""
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservatively estimate token count for bilingual/small-vocab BPE."""
+    if not text:
+        return 0
+    return max(1, math.ceil(len(text) / 3))
+
+
+def estimate_messages_tokens(messages: list[dict[str, str]]) -> int:
+    """Estimate total prompt tokens including per-message and chat template overhead."""
+    return 8 + sum(estimate_tokens(m.get("content", "")) + 6 for m in messages)
+
+
+def trim_messages_for_context(
+    messages: list[dict[str, str]],
+    *,
+    max_model_len: int,
+    max_tokens: int,
+    min_output_tokens: int = 16,
+) -> tuple[list[dict[str, str]], int, bool]:
+    """Trim oldest non-system history so prompt + output fit within max_model_len."""
+    system_msgs = [m for m in messages if m.get("role") == "system"]
+    non_system = [m for m in messages if m.get("role") != "system"]
+
+    if not non_system:
+        prompt_tokens = estimate_messages_tokens(system_msgs)
+        if prompt_tokens + min_output_tokens > max_model_len:
+            raise ContextOverflowError(
+                "Your message is too long for the model context window. Please shorten it and try again."
+            )
+        effective_max_tokens = min(max_tokens, max(min_output_tokens, max_model_len - prompt_tokens))
+        return list(system_msgs), effective_max_tokens, effective_max_tokens < max_tokens
+
+    latest_user_idx = max(
+        (idx for idx, msg in enumerate(non_system) if msg.get("role") == "user"),
+        default=len(non_system) - 1,
+    )
+    latest_user = non_system[latest_user_idx]
+
+    if estimate_messages_tokens([latest_user]) + min_output_tokens > max_model_len:
+        raise ContextOverflowError(
+            "Your message is too long for the model context window. Please shorten it and try again."
+        )
+
+    kept_system = (
+        list(system_msgs)
+        if system_msgs
+        and estimate_messages_tokens([*system_msgs, latest_user]) + min_output_tokens <= max_model_len
+        else []
+    )
+
+    reserved_output = max(min_output_tokens, min(max_tokens, max_model_len // 2))
+    input_budget = min(
+        max_model_len - min_output_tokens,
+        max(min_output_tokens, max_model_len - reserved_output),
+    )
+
+    kept_tail: list[dict[str, str]] = [latest_user]
+    for msg in non_system[latest_user_idx + 1 :]:
+        if estimate_messages_tokens([*kept_system, *kept_tail, msg]) <= input_budget:
+            kept_tail.append(msg)
+        else:
+            break
+
+    if estimate_messages_tokens([*kept_system, *kept_tail]) <= input_budget:
+        for msg in reversed(non_system[:latest_user_idx]):
+            candidate = [*kept_system, msg, *kept_tail]
+            if estimate_messages_tokens(candidate) <= input_budget:
+                kept_tail.insert(0, msg)
+            else:
+                break
+
+    selected = [*kept_system, *kept_tail]
+    prompt_tokens = estimate_messages_tokens(selected)
+    effective_max_tokens = min(max_tokens, max(min_output_tokens, max_model_len - prompt_tokens))
+    was_trimmed = len(selected) < len(messages) or effective_max_tokens < max_tokens
+    return selected, effective_max_tokens, was_trimmed
 
 
 @dataclass

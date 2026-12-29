@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import uuid
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -17,7 +18,8 @@ from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from openai import BadRequestError
+from pydantic import BaseModel, Field, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -25,10 +27,14 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from web.llama_client import (
     DEFAULT_INFERENCE_CONFIG,
+    MAX_MESSAGE_CHARS,
+    MAX_MESSAGES,
+    ContextOverflowError,
     InferenceConfig,
     probe_llama_server,
     stream_llama_completion,
     stream_mock_completion,
+    trim_messages_for_context,
     validate_inference_url,
 )
 from web.store import BackendKind, ChatTurnRecord, create_chat_store
@@ -122,11 +128,18 @@ app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str
+    content: str = Field(..., min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+    @field_validator("content")
+    @classmethod
+    def content_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Message content cannot be blank.")
+        return value
 
 
 class ChatCompletionRequest(BaseModel):
-    messages: list[ChatMessage]
+    messages: list[ChatMessage] = Field(..., min_length=1, max_length=MAX_MESSAGES)
     model: str = DEFAULT_INFERENCE_CONFIG.model
     session_id: str = Field(default="", max_length=128)
     temperature: float = Field(default=DEFAULT_INFERENCE_CONFIG.temperature, ge=0.0, le=2.0)
@@ -134,6 +147,13 @@ class ChatCompletionRequest(BaseModel):
     top_k: int = Field(default=DEFAULT_INFERENCE_CONFIG.top_k, ge=1, le=200)
     repetition_penalty: float = Field(default=DEFAULT_INFERENCE_CONFIG.repetition_penalty, ge=0.8, le=2.0)
     max_tokens: int = Field(default=DEFAULT_INFERENCE_CONFIG.max_tokens, ge=16, le=2048)
+
+    @field_validator("messages")
+    @classmethod
+    def must_include_user_message(cls, value: list[ChatMessage]) -> list[ChatMessage]:
+        if not any(msg.role == "user" for msg in value):
+            raise ValueError("At least one user message is required.")
+        return value
 
 
 class AdminInferenceUpdate(BaseModel):
@@ -347,10 +367,32 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
         try:
             if cfg.mode == "llama":
                 try:
-                    async for item in stream_llama_completion(msg_dicts, cfg):
+                    trimmed_msgs, effective_max_tokens, context_trimmed = trim_messages_for_context(
+                        msg_dicts,
+                        max_model_len=cfg.max_model_len,
+                        max_tokens=cfg.max_tokens,
+                    )
+                    llama_cfg = replace(cfg, max_tokens=effective_max_tokens)
+                    async for item in stream_llama_completion(trimmed_msgs, llama_cfg):
                         if item.get("type") == "delta":
                             emitted_delta = True
+                        elif item.get("type") == "meta" and context_trimmed:
+                            item = {**item, "context_trimmed": True}
                         yield f"data: {json.dumps(_capture_and_enrich(item), ensure_ascii=False)}\n\n"
+                    return
+                except (ContextOverflowError, BadRequestError) as exc:
+                    final_backend = "error"
+                    fallback_reason = exc.__class__.__name__
+                    message = (
+                        str(exc)
+                        if isinstance(exc, ContextOverflowError)
+                        else "Your message or conversation is too long for the model context window. Please shorten it or start a new chat."
+                    )
+                    err_payload = {
+                        "type": "error",
+                        "message": message,
+                    }
+                    yield f"data: {json.dumps(err_payload, ensure_ascii=False)}\n\n"
                     return
                 except Exception as exc:
                     if emitted_delta:
