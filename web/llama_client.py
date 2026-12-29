@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
-import json
 import re
 import socket
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import asdict, dataclass
 from typing import AsyncGenerator, Literal
 
+import httpx
 from openai import AsyncOpenAI
 
 _METADATA_NET = ipaddress.ip_network("169.254.0.0/16")
@@ -375,30 +373,44 @@ async def stream_llama_completion(
     }
 
 
-def probe_llama_server(base_url: str, api_key: str = "", timeout: float = 1.5) -> dict:
+def probe_llama_server(base_url: str, api_key: str = "", timeout: float = 5.0) -> dict:
     """Check whether a llama.cpp OpenAI-compatible server is reachable at base_url."""
     clean_url = base_url.rstrip("/")
     models_url = f"{clean_url}/models"
-    headers = {"Accept": "application/json"}
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "ViMind-Gateway/1.0",
+    }
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     try:
-        req = urllib.request.Request(models_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            models = [m.get("id") for m in payload.get("data", []) if isinstance(m, dict)]
+        resp = httpx.get(
+            models_url,
+            headers=headers,
+            timeout=timeout,
+            follow_redirects=False,
+        )
+        if resp.status_code >= 400:
             return {
-                "reachable": True,
-                "status": "online",
-                "models": models,
-                "message": "Đã kết nối thành công tới llama-server.",
+                "reachable": False,
+                "status": "offline",
+                "models": [],
+                "message": f"Inference server returned HTTP {resp.status_code}. Check URL, API key, or WAF rules.",
             }
-    except (urllib.error.URLError, TimeoutError, ValueError, OSError) as exc:
+        payload = resp.json()
+        models = [m.get("id") for m in payload.get("data", []) if isinstance(m, dict)]
+        return {
+            "reachable": True,
+            "status": "online",
+            "models": models,
+            "message": f"Connected to inference server ({len(models)} model(s) found).",
+        }
+    except (httpx.HTTPError, ValueError, OSError) as exc:
         return {
             "reachable": False,
             "status": "offline",
             "models": [],
-            "message": f"Chưa kết nối được tới llama-server ({exc.__class__.__name__}). Đang dùng Mock Data.",
+            "message": f"Could not connect to inference server ({exc.__class__.__name__}).",
         }
 
 

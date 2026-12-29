@@ -209,6 +209,7 @@
             "apiKey" in parsed ||
             (parsed.settings && typeof parsed.settings === "object" && ("serverUrl" in parsed.settings || "apiKey" in parsed.settings)));
         if (hadLegacyKeys) {
+          clean.settings.lang = "en";
           localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
         }
         return clean;
