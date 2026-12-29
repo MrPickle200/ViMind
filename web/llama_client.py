@@ -137,23 +137,64 @@ def _detect_device_label() -> str:
     return "llama.cpp (CPU / OpenAI-compatible)"
 
 
+def _is_vietnamese(text: str) -> bool:
+    """Return True when the prompt contains Vietnamese diacritics or common keywords."""
+    if re.search(r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", text):
+        return True
+    return bool(re.search(r"\b(chao|xin chao|giai|phuong trinh|viet ham|toan|lam duoc|cau hinh|gioi thieu|ban co the)\b", text))
+
+
 def build_mock_reply(prompt: str, model: str = "vimind-176m") -> str:
-    """Select a bilingual mock response based on user prompt intent."""
+    """Select a bilingual mock response based on user prompt intent and language."""
     p = prompt.lower().strip()
+    vi = _is_vietnamese(p)
 
     if any(k in p for k in ["làm được gì", "cấu hình", "giới thiệu", "who are you", "what can you do", "vimind"]):
+        if vi:
+            return (
+                "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu (from scratch).\n\n"
+                "Tôi được thiết kế để hỗ trợ các tác vụ:\n"
+                "- Trả lời câu hỏi và giải thích kiến thức bằng tiếng Việt & tiếng Anh.\n"
+                "- Viết, sửa lỗi và giải thích mã nguồn Python.\n"
+                "- Giải các bài toán đại số, logic từng bước.\n\n"
+                "Hãy gửi câu hỏi của bạn để bắt đầu nhé!"
+            )
         return (
-            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu (from scratch).\n\n"
-            "Tôi được thiết kế để hỗ trợ các tác vụ:\n"
-            "- Trả lời câu hỏi và giải thích kiến thức bằng tiếng Việt & tiếng Anh.\n"
-            "- Viết, sửa lỗi và giải thích mã nguồn Python.\n"
-            "- Giải các bài toán đại số, logic từng bước.\n\n"
-            "Hãy gửi câu hỏi của bạn để bắt đầu nhé!"
+            "Hello! I'm **ViMind** (`176M parameters`), a compact language model trained from scratch.\n\n"
+            "I'm designed to help with:\n"
+            "- Answering questions and explaining concepts in English and Vietnamese.\n"
+            "- Writing, debugging, and explaining Python code.\n"
+            "- Solving algebra and logic problems step by step.\n\n"
+            "Send a question anytime to get started!"
         )
 
     if any(k in p for k in ["binary search", "python", "code", "hàm", "thuật toán", "sort", "lập trình"]):
+        if vi:
+            return (
+                "Dưới đây là cài đặt thuật toán **Binary Search** bằng Python (độ phức tạp $O(\\log n)$):\n\n"
+                "```python\n"
+                "def binary_search(arr: list[int], target: int) -> int:\n"
+                "    left, right = 0, len(arr) - 1\n"
+                "    while left <= right:\n"
+                "        mid = left + (right - left) // 2\n"
+                "        if arr[mid] == target:\n"
+                "            return mid\n"
+                "        if arr[mid] < target:\n"
+                "            left = mid + 1\n"
+                "        else:\n"
+                "            right = mid - 1\n"
+                "    return -1\n"
+                "\n"
+                "# Ví dụ chạy thử\n"
+                "nums = [2, 5, 8, 12, 16, 23, 38]\n"
+                "print(binary_search(nums, 16))  # Output: 4\n"
+                "```\n\n"
+                "**Giải thích nhanh:**\n"
+                "- Mỗi vòng lặp chia đôi không gian tìm kiếm dựa vào phần tử ở giữa `mid`.\n"
+                "- Dùng `left + (right - left) // 2` là thói quen tốt để tránh tràn số ở các ngôn ngữ khác."
+            )
         return (
-            "Dưới đây là cài đặt thuật toán **Binary Search** bằng Python (độ phức tạp $O(\\log n)$):\n\n"
+            "Here is a Python implementation of **Binary Search** ($O(\\log n)$ time complexity):\n\n"
             "```python\n"
             "def binary_search(arr: list[int], target: int) -> int:\n"
             "    left, right = 0, len(arr) - 1\n"
@@ -167,36 +208,52 @@ def build_mock_reply(prompt: str, model: str = "vimind-176m") -> str:
             "            right = mid - 1\n"
             "    return -1\n"
             "\n"
-            "# Ví dụ chạy thử\n"
+            "# Example\n"
             "nums = [2, 5, 8, 12, 16, 23, 38]\n"
             "print(binary_search(nums, 16))  # Output: 4\n"
             "```\n\n"
-            "**Giải thích nhanh:**\n"
-            "- Mỗi vòng lặp chia đôi không gian tìm kiếm dựa vào phần tử ở giữa `mid`.\n"
-            "- Dùng `left + (right - left) // 2` là thói quen tốt để tránh tràn số ở các ngôn ngữ khác."
+            "**How it works:**\n"
+            "- Each iteration cuts the search space in half using the midpoint `mid`.\n"
+            "- Using `left + (right - left) // 2` avoids integer overflow in fixed-width integer languages."
         )
 
     if any(k in p for k in ["3x + 7 = 22", "phương trình", "toán", "solve", "equation", "math", "tính"]):
+        if vi:
+            return (
+                "Cùng giải phương trình bậc nhất từng bước nhé:\n\n"
+                "**Đề bài:** `3x + 7 = 22`\n\n"
+                "1. Trừ cả hai vế cho `7`:\n"
+                "   `3x = 22 - 7`\n"
+                "   `3x = 15`\n"
+                "2. Chia cả hai vế cho `3`:\n"
+                "   `x = 15 / 3`\n"
+                "   `x = 5`\n\n"
+                "**Kiểm tra lại:** `3(5) + 7 = 15 + 7 = 22` (chính xác!)."
+            )
         return (
-            "Cùng giải phương trình bậc nhất từng bước nhé:\n\n"
-            "**Đề bài:** `3x + 7 = 22`\n\n"
-            "1. Trừ cả hai vế cho `7`:\n"
+            "Let's solve this linear equation step by step:\n\n"
+            "**Equation:** `3x + 7 = 22`\n\n"
+            "1. Subtract `7` from both sides:\n"
             "   `3x = 22 - 7`\n"
             "   `3x = 15`\n"
-            "2. Chia cả hai vế cho `3`:\n"
+            "2. Divide both sides by `3`:\n"
             "   `x = 15 / 3`\n"
             "   `x = 5`\n\n"
-            "**Kiểm tra lại:** `3(5) + 7 = 15 + 7 = 22` (chính xác!)."
+            "**Check:** `3(5) + 7 = 15 + 7 = 22` (correct!)."
         )
 
     if re.search(r"^(hi|hello|chào|xin chào|hey)\b", p):
+        if vi:
+            return (
+                "Xin chào! Mình là **ViMind**.\n\n"
+                "Mình có thể hỗ trợ giải thích kiến thức, viết code Python và giải toán từng bước. Bạn cần mình giúp gì hôm nay?"
+            )
         return (
-            "Xin chào! Mình là **ViMind**.\n\n"
-            "Mình có thể hỗ trợ giải thích kiến thức, viết code Python và giải toán từng bước. Bạn cần mình giúp gì hôm nay?"
+            "Hello! I'm **ViMind**.\n\n"
+            "I can help explain concepts, write Python code, and solve math step by step. What would you like to ask today?"
         )
 
-    is_english = bool(re.match(r"^[a-z0-9\s.,?!'\"()\-:;]+$", p))
-    if is_english:
+    if not vi:
         return (
             f"You asked: *\"{prompt.strip()}\"*\n\n"
             "I'm **ViMind** — a compact 176M bilingual language model. "
