@@ -908,6 +908,33 @@ html[data-theme="light"] .chip-icon {
   flex-shrink: 0;
 }
 
+.char-counter {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  padding-right: 2px;
+}
+
+.char-counter.near-limit {
+  color: var(--amber);
+}
+
+html[data-theme="light"] .char-counter.near-limit {
+  color: #b45309;
+}
+
+.char-counter.at-limit {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+html[data-theme="light"] .char-counter.at-limit {
+  color: #b91c1c;
+}
+
 .send-btn {
   width: 38px;
   height: 38px;

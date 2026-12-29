@@ -151,12 +151,14 @@
               id="chat-input"
               class="chat-input"
               rows="1"
+              maxlength="4000"
               placeholder="Message ViMind…"
               aria-label="Type a message for ViMind"
               data-i18n-aria-label="inputAria"
             ></textarea>
 
             <div class="composer-actions">
+              <span id="char-counter" class="char-counter hidden" aria-live="polite"></span>
               <button id="send-btn" class="send-btn" type="submit" title="Send message" aria-label="Send message" disabled>
                 <svg class="icon-send" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                   <line x1="22" y1="2" x2="11" y2="13" />
@@ -256,7 +258,7 @@
               <label for="setting-max-tokens">Max Tokens</label>
               <span id="val-max-tokens" class="mono">256</span>
             </div>
-            <input id="setting-max-tokens" type="range" min="64" max="1024" step="32" value="256" />
+            <input id="setting-max-tokens" type="range" min="64" max="768" step="32" value="256" />
           </div>
         </div>
       </div>

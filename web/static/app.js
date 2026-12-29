@@ -2,6 +2,8 @@
   "use strict";
 
   const STORAGE_KEY = "vimind_chat_state_v1";
+  const MAX_MESSAGE_CHARS = 4000;
+  const CHAR_COUNTER_THRESHOLD = 3200;
   const API_BASE = String(window.VIMIND_API_BASE || "").replace(/\/+$/, "");
   const apiUrl = (path) => `${API_BASE}${path}`;
 
@@ -74,6 +76,7 @@
       copiedBtn: "Copied",
       regenBtn: "Regenerate",
       stoppedNote: "*(Response stopped)*",
+      messageTooLongToast: "Message is too long (max 4,000 characters).",
       requestFailedPrefix: "Unable to send request:",
       serverOfflineMsg: "Could not reach the server. Please try again later.",
     },
@@ -120,6 +123,7 @@
       copiedBtn: "Đã chép",
       regenBtn: "Tạo lại",
       stoppedNote: "*(Đã dừng phản hồi)*",
+      messageTooLongToast: "Tin nhắn quá dài (tối đa 4.000 ký tự).",
       requestFailedPrefix: "Không thể gửi yêu cầu:",
       serverOfflineMsg: "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.",
     },
@@ -157,6 +161,7 @@
     selectedModelLabel: document.getElementById("selected-model-label"),
     modelDropdown: document.getElementById("model-dropdown"),
     chatInput: document.getElementById("chat-input"),
+    charCounter: document.getElementById("char-counter"),
     sendBtn: document.getElementById("send-btn"),
     settingsModal: document.getElementById("settings-modal"),
     settingTheme: document.getElementById("setting-theme"),
@@ -187,7 +192,9 @@
       repetitionPenalty: Number.isFinite(Number(src.repetitionPenalty))
         ? Number(src.repetitionPenalty)
         : DEFAULT_SETTINGS.repetitionPenalty,
-      maxTokens: Number.isFinite(Number(src.maxTokens)) ? Number(src.maxTokens) : DEFAULT_SETTINGS.maxTokens,
+      maxTokens: Number.isFinite(Number(src.maxTokens))
+        ? Math.min(768, Math.max(64, Number(src.maxTokens)))
+        : DEFAULT_SETTINGS.maxTokens,
     };
   }
 
@@ -555,7 +562,23 @@
   function autoResizeInput() {
     el.chatInput.style.height = "auto";
     el.chatInput.style.height = `${Math.min(el.chatInput.scrollHeight, 160)}px`;
+    updateCharCounter();
     updateSendButtonState();
+  }
+
+  function updateCharCounter() {
+    if (!el.charCounter) return;
+    const len = el.chatInput.value.length;
+    if (len < CHAR_COUNTER_THRESHOLD) {
+      el.charCounter.classList.add("hidden");
+      el.charCounter.classList.remove("near-limit", "at-limit");
+      el.charCounter.textContent = "";
+      return;
+    }
+    el.charCounter.textContent = `${len.toLocaleString("en-US")}/${MAX_MESSAGE_CHARS.toLocaleString("en-US")}`;
+    el.charCounter.classList.remove("hidden");
+    el.charCounter.classList.toggle("near-limit", len >= 3600 && len < MAX_MESSAGE_CHARS);
+    el.charCounter.classList.toggle("at-limit", len >= MAX_MESSAGE_CHARS);
   }
 
   function updateSendButtonState() {
@@ -582,6 +605,10 @@
     if (activeAbortController) return;
     const content = (rawPrompt ?? el.chatInput.value).trim();
     if (!content) return;
+    if (content.length > MAX_MESSAGE_CHARS) {
+      showToast(t("messageTooLongToast"));
+      return;
+    }
 
     el.chatInput.value = "";
     autoResizeInput();
@@ -893,6 +920,7 @@
     applyTheme(state.settings.theme);
     bindEvents();
     applyLanguage();
+    updateCharCounter();
     updateStatusIndicators();
     renderModelDropdown();
     loadBackendMeta();
