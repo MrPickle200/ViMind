@@ -1,17 +1,17 @@
 # Health and models
 
-Health and models report whether the ViMind gateway is ready, avoid leaking connection secrets, allow `https://vimind.tech` via CORS, and return the clean user-facing model catalog.
+Health and models report whether the ViMind gateway is ready, avoid leaking connection secrets, enforce the CORS origin allowlist (`VIMIND_CORS_ORIGINS`), and return the clean user-facing model catalog.
 
 ## Sub-features
 
-- `health-ready` returns HTTP `200` with `ok: true` and `app: "ViMind"`.
+- `health-ready` returns HTTP `200` with `ok: true`, `app: "ViMind"`, `version: "v1.0"`, `mode`, `inference_online`, and `model`.
 - `health-no-leak` omits `base_url`, `api_key`, and `launch_command` from `/api/health`.
-- `health-cors` returns `Access-Control-Allow-Origin: https://vimind.tech` for allowed cross-origin requests.
-- `models-catalog` returns at least 2 user-facing models including `vimind-176m`.
+- `health-cors` returns `Access-Control-Allow-Origin: https://vimind.tech` for allowed origins and omits that header for untrusted origins (e.g., `https://evil.example`).
+- `models-catalog` returns at least 2 user-facing models including `vimind-176m` (`GET` only; `POST /api/models` returns `405`).
 
 ## How to get to it (user POV)
 
-- Load `/` in a browser; the SPA fetches `GET /api/models` (via `window.VIMIND_API_BASE` when deployed cross-origin).
+- Load `/` in a browser; the SPA calls `GET /api/models` (via `window.VIMIND_API_BASE` when deployed cross-origin, falling back to built-in defaults on error). The SPA does not call `/api/health`.
 - Query `GET /api/health` or `GET /api/models` directly over HTTP.
 
 ## Driving it with verify_vimind.py
@@ -21,8 +21,10 @@ Preconditions:
 - Isolated server launched via `verify_vimind.py launch --run-id "$RUN_ID" --port 18080`.
 - `verify_vimind.py doctor --run-id "$RUN_ID"` exits `0`.
 
-- **Run feature suite.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature health-and-models`. Exit code `0` and `health-and-models.json` confirm `ok: true`, `no_secret_leak: true`, and `cors_origin: "https://vimind.tech"`.
+- **Run feature suite.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature health-and-models`. Exit code `0` and `health-and-models.json` confirm `ok: true`, `health_schema_ok: true`, `no_secret_leak: true`, `cors_origin: "https://vimind.tech"`, `cors_untrusted_blocked: true`, and `models_post_405: true`.
 
 ## Gotchas
 
-- `launch` forces `VIMIND_BACKEND=mock`, so `health.mode` stays `"mock"` regardless of any local `llama-server` on port `8000`.
+- `launch` forces `VIMIND_BACKEND=mock` and clears `VIMIND_CORS_ORIGINS` from the caller shell, so `health.mode` stays `"mock"` and `inference_online` stays `false` regardless of any local `llama-server` on port `8000`.
+- In `llama` mode (`VIMIND_BACKEND=llama`), `/api/health` synchronously calls `probe_llama_server(..., timeout=2.5)` to compute `inference_online`.
+- `get_inference_spec()` in `web/llama_client.py` (containing `launch_command`) is unused legacy code and is not exposed by `/api/health`.

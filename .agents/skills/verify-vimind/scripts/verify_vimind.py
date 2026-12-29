@@ -68,10 +68,13 @@ def cmd_launch(args: argparse.Namespace) -> int:
     log_path = sdir / "server.log"
 
     env = os.environ.copy()
+    env.pop("VIMIND_CORS_ORIGINS", None)
     env["HOST"] = "127.0.0.1"
     env["PORT"] = str(args.port)
     env["VIMIND_BACKEND"] = "mock"
     env["VIMIND_ADMIN_TOKEN"] = VERIFY_ADMIN_TOKEN
+    env["VIMIND_ALLOW_LOCAL_ADMIN"] = "0"
+    env["VIMIND_ALLOW_UI_CONFIG"] = "0"
     env["VIMIND_ALLOW_PRIVATE_INFERENCE_URL"] = "0"
 
     log_fh = log_path.open("w", encoding="utf-8")
@@ -201,32 +204,51 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
         headers={"Origin": "https://vimind.tech"},
         timeout=5.0,
     )
+    h_untrusted = httpx.get(
+        f"{base_url}/api/health",
+        headers={"Origin": "https://evil.example"},
+        timeout=5.0,
+    )
     m = httpx.get(f"{base_url}/api/models", timeout=5.0)
-    h_body = h.json()
-    m_body = m.json()
+    h_body = h.json() if h.status_code == 200 else {}
+    m_body = m.json() if m.status_code == 200 else {}
     model_ids = [item.get("id") for item in m_body.get("models", [])]
     no_secret_leak = (
         "base_url" not in h_body
         and "api_key" not in h_body
         and "launch_command" not in h_body
     )
+    schema_ok = (
+        h_body.get("ok") is True
+        and h_body.get("app") == "ViMind"
+        and h_body.get("version") == "v1.0"
+        and h_body.get("mode") == "mock"
+        and h_body.get("inference_online") is False
+        and h_body.get("model") == "vimind-176m"
+    )
     cors_ok = h.headers.get("access-control-allow-origin") == "https://vimind.tech"
+    cors_untrusted_blocked = "access-control-allow-origin" not in {k.lower() for k in h_untrusted.headers}
+    models_post_405 = httpx.post(f"{base_url}/api/models", timeout=5.0).status_code == 405
     passed = (
         h.status_code == 200
-        and h_body.get("ok") is True
-        and h_body.get("app") == "ViMind"
+        and schema_ok
         and no_secret_leak
         and cors_ok
+        and cors_untrusted_blocked
         and m.status_code == 200
         and "vimind-176m" in model_ids
         and len(model_ids) >= 2
+        and models_post_405
     )
     record = {
         "feature": "health-and-models",
         "ok": passed,
         "health_status": h.status_code,
+        "health_schema_ok": schema_ok,
         "no_secret_leak": no_secret_leak,
         "cors_origin": h.headers.get("access-control-allow-origin"),
+        "cors_untrusted_blocked": cors_untrusted_blocked,
+        "models_post_405": models_post_405,
         "health": h_body,
         "models_status": m.status_code,
         "models": m_body,
@@ -264,6 +286,29 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
 
     bad_req = {**req_body, "temperature": 9.9}
     bad_resp = httpx.post(f"{base_url}/api/chat/completions", json=bad_req, timeout=5.0)
+    sampling_422 = {
+        "temperature": bad_resp.status_code == 422,
+        "top_p": httpx.post(
+            f"{base_url}/api/chat/completions",
+            json={"messages": req_body["messages"], "top_p": 0.01},
+            timeout=5.0,
+        ).status_code == 422,
+        "top_k": httpx.post(
+            f"{base_url}/api/chat/completions",
+            json={"messages": req_body["messages"], "top_k": 0},
+            timeout=5.0,
+        ).status_code == 422,
+        "repetition_penalty": httpx.post(
+            f"{base_url}/api/chat/completions",
+            json={"messages": req_body["messages"], "repetition_penalty": 0.5},
+            timeout=5.0,
+        ).status_code == 422,
+        "max_tokens": httpx.post(
+            f"{base_url}/api/chat/completions",
+            json={"messages": req_body["messages"], "max_tokens": 8},
+            timeout=5.0,
+        ).status_code == 422,
+    }
     ssrf_resp = httpx.post(
         f"{base_url}/api/chat/completions",
         json={"messages": req_body["messages"], "server_url": "http://169.254.169.254/latest/meta-data"},
@@ -278,7 +323,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and metas[0].get("backend") == "mock"
         and saw_done
         and "x = 5" in full_reply
-        and bad_resp.status_code == 422
+        and all(sampling_422.values())
         and ssrf_resp.status_code == 400
     )
     record = {
@@ -293,6 +338,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "client_override_ignored": bool(metas and metas[0].get("backend") == "mock"),
         "reply_contains_solution": "x = 5" in full_reply,
         "invalid_temperature_status": bad_resp.status_code,
+        "sampling_bounds_422": sampling_422,
         "ssrf_server_url_status": ssrf_resp.status_code,
     }
     _write_json(ev_dir / "mock-chat-sse.json", record)
@@ -326,28 +372,97 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         json={"base_url": "https://127.0.0.1:19999/v1"},
         timeout=5.0,
     )
+    put_unauth = httpx.put(f"{base_url}/api/admin/inference", json={"mode": "mock"}, timeout=5.0)
+    probe_unauth = httpx.post(
+        f"{base_url}/api/admin/inference/test",
+        json={"base_url": "https://example.com/v1"},
+        timeout=5.0,
+    )
+    empty_llama = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "llama", "base_url": ""},
+        timeout=5.0,
+    )
+    ssrf_creds = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "llama", "base_url": "https://user:pass@example.com/v1"},
+        timeout=5.0,
+    )
+    ssrf_gce = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "llama", "base_url": "https://metadata.google.internal/v1"},
+        timeout=5.0,
+    )
+    settings_unauth = httpx.put(f"{base_url}/api/settings/inference", json={"server_url": ""}, timeout=5.0)
+
+    # Verify non-empty key masking, preservation when omitted, and clearing with ""
+    key_set = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "mock", "api_key": "verify-secret-123456"},
+        timeout=5.0,
+    )
+    key_keep = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "mock"},
+        timeout=5.0,
+    )
+    key_clear = httpx.put(
+        f"{base_url}/api/admin/inference",
+        headers=auth_hdr,
+        json={"mode": "mock", "api_key": ""},
+        timeout=5.0,
+    )
+    key_lifecycle_ok = (
+        key_set.status_code == 200
+        and key_set.json().get("config", {}).get("has_api_key") is True
+        and "verify-secret-123456" not in key_set.text
+        and key_keep.status_code == 200
+        and key_keep.json().get("config", {}).get("has_api_key") is True
+        and key_clear.status_code == 200
+        and key_clear.json().get("config", {}).get("has_api_key") is False
+    )
+
     get_cfg = authed_get.json().get("config", {}) if authed_get.status_code == 200 else {}
     masks_key = "api_key" not in get_cfg and "has_api_key" in get_cfg
 
     passed = (
         unauth.status_code == 401
         and wrong.status_code == 403
+        and put_unauth.status_code == 401
+        and probe_unauth.status_code == 401
+        and settings_unauth.status_code == 401
         and authed_get.status_code == 200
         and masks_key
+        and key_lifecycle_ok
+        and empty_llama.status_code == 400
         and ssrf_metadata.status_code == 400
         and ssrf_loopback.status_code == 400
         and ssrf_probe.status_code == 400
+        and ssrf_creds.status_code == 400
+        and ssrf_gce.status_code == 400
     )
     record = {
         "feature": "admin-inference",
         "ok": passed,
         "unauth_status": unauth.status_code,
         "wrong_token_status": wrong.status_code,
+        "put_unauth_status": put_unauth.status_code,
+        "probe_unauth_status": probe_unauth.status_code,
+        "settings_unauth_status": settings_unauth.status_code,
         "authed_get_status": authed_get.status_code,
         "masks_api_key": masks_key,
+        "key_lifecycle_ok": key_lifecycle_ok,
+        "empty_llama_status": empty_llama.status_code,
         "ssrf_metadata_status": ssrf_metadata.status_code,
         "ssrf_loopback_status": ssrf_loopback.status_code,
         "ssrf_probe_status": ssrf_probe.status_code,
+        "ssrf_creds_status": ssrf_creds.status_code,
+        "ssrf_gce_status": ssrf_gce.status_code,
     }
     _write_json(ev_dir / "admin-inference.json", record)
     return record
@@ -363,13 +478,22 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
                 "theme-toggle-btn",
                 "settings-modal",
                 "setting-server-url",
+                "setting-server-api-key",
             ],
         ),
         "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE"]),
         "/static/styles.css": ("text/css", []),
         "/assets/icon.png": ("image/png", []),
     }
-    forbidden_on_index = ["llama.cpp", "llama-server", "vllm", "inference-modal", "device-status-pill", "setting-admin-token"]
+    forbidden_on_index = [
+        "llama.cpp",
+        "llama-server",
+        "vllm",
+        "inference-modal",
+        "device-status-pill",
+        "setting-admin-token",
+        "window.VIMIND_API_BASE",
+    ]
     results: dict[str, Any] = {}
     all_ok = True
     for path, (expected_ct, markers) in targets.items():
@@ -389,7 +513,17 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
             "leaked_markers": leaked,
             "ok": item_ok,
         }
-    record = {"feature": "static-assets", "ok": all_ok, "assets": results}
+    missing_js_404 = httpx.get(f"{base_url}/static/does-not-exist.js", timeout=5.0).status_code == 404
+    missing_asset_404 = httpx.get(f"{base_url}/assets/missing.png", timeout=5.0).status_code == 404
+    if not (missing_js_404 and missing_asset_404):
+        all_ok = False
+    record = {
+        "feature": "static-assets",
+        "ok": all_ok,
+        "assets": results,
+        "missing_js_404": missing_js_404,
+        "missing_asset_404": missing_asset_404,
+    }
     _write_json(ev_dir / "static-assets.json", record)
     return record
 
@@ -454,12 +588,15 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
 
         raw_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
         page.reload(wait_until="networkidle", timeout=15000)
+        page.locator("#messages-view:not(.hidden)").wait_for(state="visible", timeout=5000)
+        reloaded_dom = page.locator("#messages-view").inner_text()
         reloaded_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
         persisted = bool(
             raw_state
             and reloaded_state
             and "3x + 7 = 22" in reloaded_state
             and "x = 5" in reloaded_state
+            and "x = 5" in reloaded_dom
         )
         browser.close()
 

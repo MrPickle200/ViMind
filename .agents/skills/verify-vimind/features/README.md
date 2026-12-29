@@ -30,8 +30,8 @@ Each feature file starts with an H1 title and one paragraph describing user-visi
 
 ## Features
 
-- [Health and models](./health-and-models.md) covers backend readiness, effective mode, `llama-server` launch command, zero secret leakage, and model catalog.
-- [Mock chat SSE streaming](./mock-chat-sse.md) covers streaming chat responses, telemetry metadata, `[DONE]` termination, ignoring client `mode`/`base_url` overrides, and sampling validation.
-- [Admin inference configuration](./admin-inference.md) covers admin token auth (`401`/`403`), key masking, and SSRF validation (`400`) on dynamic URLs.
-- [Static SPA assets](./static-assets.md) covers serving `index.html`, `app.js`, `styles.css`, and app icon with key interactive DOM handles present.
-- [Browser UI](./browser-ui.md) covers headless Chromium rendering, theme toggle, live SSE DOM streaming, `#inference-modal`, `localStorage` persistence, and screenshots.
+- [Health and models](./health-and-models.md) covers backend readiness, effective mode, CORS allowlist/blocking, zero secret leakage, and model catalog.
+- [Mock chat SSE streaming](./mock-chat-sse.md) covers streaming chat responses, telemetry metadata, `[DONE]` termination, `mode`/`base_url` ignoring, `server_url`/`api_key` SSRF validation & pre-delta fallback, and sampling bounds.
+- [Admin inference configuration](./admin-inference.md) covers admin token auth (`401`/`403`/`503`), key masking/preservation/clearing, SSRF validation (`400`), `PUT /api/settings/inference`, and masked `web/inference-config.log` logging.
+- [Static SPA assets](./static-assets.md) covers serving `index.html`, `app.js`, `styles.css`, and app icon (plus `web/build_pages.sh` / `web/dist/`) with clean SPA DOM handles and `404` checks.
+- [Browser UI](./browser-ui.md) covers headless Chromium rendering, theme toggle, live SSE DOM streaming, `#settings-modal`, `localStorage` + reloaded DOM persistence, and screenshots.

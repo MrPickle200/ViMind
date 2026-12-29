@@ -1,6 +1,6 @@
 ---
 name: verify-vimind
-description: "Drive and verify the ViMind FastAPI web chat gateway and static SPA (health, models, SSE mock streaming, sampling validation, vLLM probe fallback, static assets). Use when changing web/server.py, web/vllm_client.py, or web/static/* and proving behavior on the running app."
+description: "Drive and verify the ViMind FastAPI web chat gateway and static SPA (health, models, SSE mock/fallback streaming, sampling validation, admin & settings inference config, SSRF guards, static assets, Playwright browser UI). Use when changing web/server.py, web/llama_client.py, web/build_pages.sh, or web/static/* and proving behavior on the running app."
 ---
 
 # Verify ViMind
@@ -69,11 +69,11 @@ Run all mapped HTTP/SSE features or a single feature:
 ```
 
 Valid `--feature` values:
-- `health-and-models`: `GET /api/health` and `GET /api/models` schema, `llama-server` command, and no leakage of `base_url` or `api_key`.
-- `mock-chat-sse`: `POST /api/chat/completions` streaming SSE `delta` chunks, final `meta` event, and terminal `[DONE]` marker; ignores client-supplied `mode`/`base_url` spoofing and rejects `temperature: 9.9` with HTTP `422`.
-- `admin-inference`: verifies `/api/admin/inference` returns `401` without token, `403` on wrong token, masks `api_key` (`has_api_key`), and rejects SSRF URLs (`169.254.169.254`, loopback in production mode) with HTTP `400`.
-- `static-assets`: `GET /`, `/static/app.js`, `/static/styles.css`, `/assets/icon.png` return HTTP `200` with expected content types and `llama.cpp` / admin DOM handles.
-- `browser-ui`: launches headless Chromium via Playwright, verifies `#welcome-view`, Light/Dark theme toggle, real SSE mock streaming until `.typing-cursor` disappears, `#inference-modal` (`llama-server`), `localStorage` persistence across reload, zero console/page errors, and captures 4 PNG screenshots.
+- `health-and-models`: `GET /api/health` full schema (`ok`, `app`, `version`, `mode`, `inference_online`, `model`), no leakage of `base_url`/`api_key`/`launch_command`, CORS allowed (`https://vimind.tech`) and untrusted origin blocked, `GET /api/models` catalog, and `POST /api/models` → `405`.
+- `mock-chat-sse`: `POST /api/chat/completions` streaming SSE `delta` chunks, final `meta` event (`backend: "mock"`), and terminal `[DONE]` marker; ignores spoofed `mode`/`base_url`, rejects out-of-range sampling bounds (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`) with HTTP `422`, and blocks SSRF `server_url` with HTTP `400`.
+- `admin-inference`: verifies `/api/admin/inference` (and `PUT /api/admin/inference`, `POST /api/admin/inference/test`, `PUT /api/settings/inference`) auth (`401`/`403`), non-empty `api_key` masking/preservation/clearing (`has_api_key`), empty `llama` URL `400`, and SSRF rejections (`169.254.169.254`, loopback in production mode, embedded credentials, `metadata.google.internal`).
+- `static-assets`: `GET /`, `/static/app.js`, `/static/styles.css`, `/assets/icon.png` return HTTP `200` with expected content types, required SPA markers (including `setting-server-url` and `setting-server-api-key`), zero leaked engine/admin/Pages-injection tokens on `/`, and `404` on missing static/asset paths.
+- `browser-ui`: launches headless Chromium via Playwright, verifies `#welcome-view`, Light/Dark theme toggle, real SSE mock streaming until `.typing-cursor` disappears, `#settings-modal` with zero engine/admin text, `localStorage` and reloaded `#messages-view` DOM persistence, zero console/page errors, and captures 4 PNG screenshots.
 - `all`: runs all five suites above and writes a combined `summary.json`.
 
 You can also inspect any endpoint directly with `curl` against `http://127.0.0.1:18080`:
@@ -82,7 +82,7 @@ You can also inspect any endpoint directly with `curl` against `http://127.0.0.1
 curl -sS http://127.0.0.1:18080/api/health
 curl -N -sS -X POST http://127.0.0.1:18080/api/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Giải phương trình 3x + 7 = 22"}],"mode":"mock","model":"vimind-176m"}'
+  -d '{"messages":[{"role":"user","content":"Giải phương trình 3x + 7 = 22"}],"model":"vimind-176m"}'
 ```
 
 ## Evidence
@@ -94,7 +94,7 @@ Every `drive` run writes durable artifacts under `/tmp/vimind-verify-evidence/<r
 Proof standards:
 - Exercise the real HTTP/SSE server path, not direct Python imports of `build_mock_reply`.
 - Record the full SSE sequence (at least one `delta`, one `meta`, and literal `[DONE]`), not only HTTP `200`.
-- Verify negative paths (invalid sampling parameters return HTTP `422`; unreachable vLLM returns `reachable: false` and SSE `error` + `[DONE]`).
+- Verify negative paths (invalid sampling parameters return HTTP `422`; SSRF `server_url` returns HTTP `400`; unreachable `llama-server` before the first `delta` falls back to mock with `meta.backend: "fallback"` + `fallback_reason` + `[DONE]`, while post-delta errors emit SSE `type: "error"` + `[DONE]`).
 - For UI-only changes (theme, layout, markdown rendering, `localStorage` persistence), explicitly report browser verification as unverified unless run in a real browser / Playwright.
 
 ## Cleanup
