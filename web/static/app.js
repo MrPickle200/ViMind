@@ -7,8 +7,7 @@
 
   const DEFAULT_SETTINGS = {
     theme: "dark",
-    lang: "vi",
-    serverUrl: "",
+    lang: "en",
     temperature: 0.6,
     topP: 0.9,
     topK: 40,
@@ -32,83 +31,120 @@
   ];
 
   const I18N = {
-    vi: {
-      newChat: "Tạo đoạn chat mới",
-      recentChats: "Lịch sử hội thoại",
-      settings: "Cài đặt",
-      welcome: "Bạn muốn hỏi gì hôm nay?",
-      chip1: "Khám phá ViMind",
-      chip2: "Viết hàm Python",
-      chip3: "Giải phương trình",
-      inputPlaceholder: "Nhắn cho ViMind…",
-      settingsTitle: "Cài đặt",
-      settingsSubtitle: "Tùy chỉnh giao diện, ngôn ngữ và tham số phản hồi",
-      newChatBtnShort: "Tạo chat mới",
-      copyBtn: "Sao chép",
-      copiedBtn: "Đã chép",
-      regenBtn: "Tạo lại",
-      historyEmpty: "Chưa có hội thoại nào.\nHãy gửi tin nhắn để bắt đầu.",
-    },
     en: {
+      sidebarAria: "Navigation sidebar",
+      homeTitle: "Go to home",
       newChat: "New chat",
-      recentChats: "Recent chats",
+      chatNav: "Chat",
+      adminConsole: "Admin Console",
+      userView: "User View",
       settings: "Settings",
+      userLabel: "User",
+      adminLabel: "Admin",
+      paramsTitle: "Settings & Sampling",
+      openSettingsAria: "Open settings",
+      sidebarToggleAria: "Open sidebar",
+      themeToggleTitle: "Toggle light / dark theme",
+      themeToggleAria: "Toggle light or dark theme",
       welcome: "What would you like to ask today?",
-      chip1: "Explore ViMind",
-      chip2: "Write Python code",
-      chip3: "Solve an equation",
+      selectModelAria: "Select model",
+      inputAria: "Type a message for ViMind",
       inputPlaceholder: "Message ViMind…",
+      sendTitle: "Send message",
+      stopTitle: "Stop generating",
+      chip1: "Explore ViMind",
+      chip1Prompt: "Hi ViMind, what can you do?",
+      chip2: "Write Python code",
+      chip2Prompt: "Write a Python binary search function with a short explanation.",
+      chip3: "Solve an equation",
+      chip3Prompt: "Solve the linear equation 3x + 7 = 22 step by step.",
       settingsTitle: "Settings",
-      settingsSubtitle: "Customize theme, language and response parameters",
+      settingsSubtitle: "Customize theme, language, and response parameters",
+      closeAria: "Close",
+      themeLabel: "Theme",
+      themeDark: "Dark",
+      themeLight: "Light",
+      langLabel: "Language",
+      resetDefaults: "Reset defaults",
+      saveSettings: "Save settings",
+      settingsResetToast: "Settings reset to defaults.",
+      settingsSavedToast: "Settings saved!",
       newChatBtnShort: "New chat",
       copyBtn: "Copy",
       copiedBtn: "Copied",
       regenBtn: "Regenerate",
-      historyEmpty: "No conversations yet.\nSend a message to start.",
+      stoppedNote: "*(Response stopped)*",
+      requestFailedPrefix: "Unable to send request:",
+      serverOfflineMsg: "Could not reach the server. Please try again later.",
+    },
+    vi: {
+      sidebarAria: "Sidebar điều hướng",
+      homeTitle: "Về màn hình chính",
+      newChat: "Tạo đoạn chat mới",
+      chatNav: "Trò chuyện",
+      adminConsole: "Quản trị",
+      userView: "Giao diện người dùng",
+      settings: "Cài đặt",
+      userLabel: "Người dùng",
+      adminLabel: "Quản trị viên",
+      paramsTitle: "Cài đặt & Sampling",
+      openSettingsAria: "Mở cài đặt",
+      sidebarToggleAria: "Mở thanh bên",
+      themeToggleTitle: "Chuyển giao diện Sáng / Tối",
+      themeToggleAria: "Chuyển giao diện Sáng hoặc Tối",
+      welcome: "Bạn muốn hỏi gì hôm nay?",
+      selectModelAria: "Chọn mô hình",
+      inputAria: "Nhập tin nhắn cho ViMind",
+      inputPlaceholder: "Nhắn cho ViMind…",
+      sendTitle: "Gửi tin nhắn",
+      stopTitle: "Dừng tạo phản hồi",
+      chip1: "Khám phá ViMind",
+      chip1Prompt: "Chào ViMind, bạn có thể làm được những gì?",
+      chip2: "Viết hàm Python",
+      chip2Prompt: "Viết hàm Python Binary Search kèm giải thích ngắn gọn.",
+      chip3: "Giải phương trình",
+      chip3Prompt: "Giải phương trình bậc nhất 3x + 7 = 22 từng bước.",
+      settingsTitle: "Cài đặt",
+      settingsSubtitle: "Tùy chỉnh giao diện, ngôn ngữ và tham số phản hồi",
+      closeAria: "Đóng",
+      themeLabel: "Giao diện (Theme)",
+      themeDark: "Tối (Dark)",
+      themeLight: "Sáng (Light)",
+      langLabel: "Ngôn ngữ (Language)",
+      resetDefaults: "Khôi phục mặc định",
+      saveSettings: "Lưu cài đặt",
+      settingsResetToast: "Đã khôi phục cài đặt mặc định.",
+      settingsSavedToast: "Đã lưu cài đặt!",
+      newChatBtnShort: "Tạo chat mới",
+      copyBtn: "Sao chép",
+      copiedBtn: "Đã chép",
+      regenBtn: "Tạo lại",
+      stoppedNote: "*(Đã dừng phản hồi)*",
+      requestFailedPrefix: "Không thể gửi yêu cầu:",
+      serverOfflineMsg: "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.",
     },
   };
 
-  function createSampleConversation() {
-    return {
-      id: "sample-intro",
-      title: "Giới thiệu ViMind",
-      updatedAt: Date.now() - 60000,
-      messages: [
-        {
-          role: "user",
-          content: "Chào ViMind, bạn có thể làm được những gì?",
-        },
-        {
-          role: "assistant",
-          content:
-            "Chào bạn! Tôi là **ViMind** (`176M parameters`), mô hình ngôn ngữ nhỏ được huấn luyện từ đầu cho tiếng Việt và tiếng Anh.\n\n" +
-            "Tôi có thể hỗ trợ bạn:\n" +
-            "- Trả lời câu hỏi và giải thích kiến thức ngắn gọn.\n" +
-            "- Viết, sửa lỗi và giải thích mã nguồn Python.\n" +
-            "- Giải các bài toán đại số từng bước.\n\n" +
-            "Hãy gửi câu hỏi của bạn để bắt đầu nhé!",
-        },
-      ],
-    };
+  function createSessionId() {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return crypto.randomUUID();
+    }
+    return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   }
 
   let state = loadState();
   let models = [...DEFAULT_MODELS];
+  let sessionId = createSessionId();
+  let messages = [];
   let activeAbortController = null;
-  let sessionServerApiKey = "";
-  let pendingAttachment = null;
-  let recognition = null;
-  let isRecording = false;
   let toastTimer = null;
 
-  // DOM References
   const el = {
     sidebar: document.getElementById("sidebar"),
     sidebarBackdrop: document.getElementById("sidebar-backdrop"),
     sidebarToggleBtn: document.getElementById("sidebar-toggle-btn"),
     brandHomeBtn: document.getElementById("brand-home-btn"),
     newChatBtn: document.getElementById("new-chat-btn"),
-    chatHistoryList: document.getElementById("chat-history-list"),
     openSettingsBtn: document.getElementById("open-settings-btn"),
     openParamsBtn: document.getElementById("open-params-btn"),
     themeToggleBtn: document.getElementById("theme-toggle-btn"),
@@ -120,19 +156,11 @@
     modelSelectorBtn: document.getElementById("model-selector-btn"),
     selectedModelLabel: document.getElementById("selected-model-label"),
     modelDropdown: document.getElementById("model-dropdown"),
-    attachmentBadge: document.getElementById("attachment-badge"),
-    attachmentName: document.getElementById("attachment-name"),
-    removeAttachmentBtn: document.getElementById("remove-attachment-btn"),
     chatInput: document.getElementById("chat-input"),
-    fileInput: document.getElementById("file-input"),
-    attachBtn: document.getElementById("attach-btn"),
-    micBtn: document.getElementById("mic-btn"),
     sendBtn: document.getElementById("send-btn"),
     settingsModal: document.getElementById("settings-modal"),
     settingTheme: document.getElementById("setting-theme"),
     settingLang: document.getElementById("setting-lang"),
-    settingServerUrl: document.getElementById("setting-server-url"),
-    settingServerApiKey: document.getElementById("setting-server-api-key"),
     settingTemp: document.getElementById("setting-temp"),
     settingTopP: document.getElementById("setting-top-p"),
     settingTopK: document.getElementById("setting-top-k"),
@@ -148,17 +176,42 @@
     toast: document.getElementById("toast"),
   };
 
+  function sanitizeSettings(raw) {
+    const src = raw && typeof raw === "object" ? raw : {};
+    return {
+      theme: src.theme === "light" ? "light" : "dark",
+      lang: src.lang === "vi" ? "vi" : "en",
+      temperature: Number.isFinite(Number(src.temperature)) ? Number(src.temperature) : DEFAULT_SETTINGS.temperature,
+      topP: Number.isFinite(Number(src.topP)) ? Number(src.topP) : DEFAULT_SETTINGS.topP,
+      topK: Number.isFinite(Number(src.topK)) ? Number(src.topK) : DEFAULT_SETTINGS.topK,
+      repetitionPenalty: Number.isFinite(Number(src.repetitionPenalty))
+        ? Number(src.repetitionPenalty)
+        : DEFAULT_SETTINGS.repetitionPenalty,
+      maxTokens: Number.isFinite(Number(src.maxTokens)) ? Number(src.maxTokens) : DEFAULT_SETTINGS.maxTokens,
+    };
+  }
+
   function loadState() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        return {
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
-          selectedModel: parsed.selectedModel || "vimind-176m",
-          activeChatId: parsed.activeChatId ?? null,
-          conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [createSampleConversation()],
+        const clean = {
+          settings: sanitizeSettings(parsed?.settings),
+          selectedModel: typeof parsed?.selectedModel === "string" && parsed.selectedModel ? parsed.selectedModel : "vimind-176m",
         };
+        const hadLegacyKeys =
+          parsed &&
+          typeof parsed === "object" &&
+          ("conversations" in parsed ||
+            "activeChatId" in parsed ||
+            "serverUrl" in parsed ||
+            "apiKey" in parsed ||
+            (parsed.settings && typeof parsed.settings === "object" && ("serverUrl" in parsed.settings || "apiKey" in parsed.settings)));
+        if (hadLegacyKeys) {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(clean));
+        }
+        return clean;
       }
     } catch {
       // Ignore storage errors and fall back to defaults
@@ -166,22 +219,26 @@
     return {
       settings: { ...DEFAULT_SETTINGS },
       selectedModel: "vimind-176m",
-      activeChatId: null,
-      conversations: [createSampleConversation()],
     };
   }
 
   function saveState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          settings: sanitizeSettings(state.settings),
+          selectedModel: state.selectedModel,
+        })
+      );
     } catch {
       // Ignore storage quota errors
     }
   }
 
   function t(key) {
-    const lang = state.settings.lang === "en" ? "en" : "vi";
-    return I18N[lang][key] || I18N.vi[key] || key;
+    const lang = state.settings.lang === "vi" ? "vi" : "en";
+    return I18N[lang][key] || I18N.en[key] || key;
   }
 
   function showToast(msg) {
@@ -200,15 +257,28 @@
   }
 
   function applyLanguage() {
-    document.documentElement.lang = state.settings.lang === "en" ? "en" : "vi";
+    const lang = state.settings.lang === "vi" ? "vi" : "en";
+    document.documentElement.lang = lang;
+
     document.querySelectorAll("[data-i18n]").forEach((node) => {
       const key = node.getAttribute("data-i18n");
-      if (key) {
-        node.textContent = t(key);
-      }
+      if (key) node.textContent = t(key);
     });
+    document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+      const key = node.getAttribute("data-i18n-title");
+      if (key) node.setAttribute("title", t(key));
+    });
+    document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+      const key = node.getAttribute("data-i18n-aria-label");
+      if (key) node.setAttribute("aria-label", t(key));
+    });
+    el.suggestionChips.querySelectorAll("[data-prompt-key]").forEach((chip) => {
+      const key = chip.getAttribute("data-prompt-key");
+      if (key) chip.setAttribute("data-prompt", t(key));
+    });
+
     el.chatInput.placeholder = t("inputPlaceholder");
-    renderHistory();
+    setStreamingUi(Boolean(activeAbortController));
     renderActiveChat();
   }
 
@@ -320,98 +390,22 @@
     return out;
   }
 
-  function getActiveConversation() {
-    if (!state.activeChatId) return null;
-    return state.conversations.find((c) => c.id === state.activeChatId) || null;
-  }
-
-  function renderHistory() {
-    el.chatHistoryList.innerHTML = "";
-    if (!state.conversations.length) {
-      const empty = document.createElement("div");
-      empty.className = "history-empty";
-      empty.textContent = t("historyEmpty");
-      el.chatHistoryList.appendChild(empty);
-      return;
-    }
-
-    const sorted = [...state.conversations].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    for (const conv of sorted) {
-      const item = document.createElement("div");
-      item.className = `history-item${conv.id === state.activeChatId ? " active" : ""}`;
-      item.setAttribute("role", "button");
-      item.tabIndex = 0;
-
-      const titleSpan = document.createElement("span");
-      titleSpan.className = "history-item-title";
-      titleSpan.textContent = conv.title || "New Chat";
-
-      const delBtn = document.createElement("button");
-      delBtn.className = "history-delete-btn";
-      delBtn.type = "button";
-      delBtn.title = "Xóa hội thoại";
-      delBtn.innerHTML = "&times;";
-      delBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        deleteConversation(conv.id);
-      });
-
-      item.appendChild(titleSpan);
-      item.appendChild(delBtn);
-
-      const selectHandler = () => {
-        if (activeAbortController) return;
-        state.activeChatId = conv.id;
-        saveState();
-        renderHistory();
-        renderActiveChat();
-        closeMobileSidebar();
-      };
-
-      item.addEventListener("click", selectHandler);
-      item.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          selectHandler();
-        }
-      });
-
-      el.chatHistoryList.appendChild(item);
-    }
-  }
-
-  function deleteConversation(id) {
-    if (activeAbortController) {
-      activeAbortController.abort();
-      activeAbortController = null;
-      setStreamingUi(false);
-    }
-    state.conversations = state.conversations.filter((c) => c.id !== id);
-    if (state.activeChatId === id) {
-      state.activeChatId = null;
-    }
-    saveState();
-    renderHistory();
-    renderActiveChat();
-  }
-
   function startNewChat() {
     if (activeAbortController) {
       activeAbortController.abort();
       activeAbortController = null;
       setStreamingUi(false);
     }
-    state.activeChatId = null;
-    saveState();
-    renderHistory();
+    sessionId = createSessionId();
+    messages = [];
     renderActiveChat();
     closeMobileSidebar();
+    document.dispatchEvent(new CustomEvent("vimind:new-chat"));
     el.chatInput.focus();
   }
 
   function renderActiveChat() {
-    const conv = getActiveConversation();
-    if (!conv || !conv.messages.length) {
+    if (!messages.length) {
       el.welcomeView.classList.remove("hidden");
       el.messagesView.classList.add("hidden");
       el.suggestionChips.classList.remove("hidden");
@@ -424,8 +418,8 @@
     el.suggestionChips.classList.add("hidden");
     el.messagesView.innerHTML = "";
 
-    conv.messages.forEach((msg, idx) => {
-      const isLast = idx === conv.messages.length - 1;
+    messages.forEach((msg, idx) => {
+      const isLast = idx === messages.length - 1;
       el.messagesView.appendChild(createMessageNode(msg, isLast));
     });
 
@@ -451,7 +445,7 @@
     if (msg.role === "user") {
       row.innerHTML =
         `<div class="msg-user-header">` +
-        `<span class="msg-author">User</span>` +
+        `<span class="msg-author">${escapeHtml(t("userLabel"))}</span>` +
         createUserAvatarSvg() +
         `</div>` +
         `<div class="msg-user-bubble">${escapeHtml(msg.content)}</div>`;
@@ -513,7 +507,6 @@
       row.appendChild(actionsBar);
     }
 
-    // Bind code block copy buttons
     row.querySelectorAll(".copy-code-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const codeEl = btn.closest(".code-block")?.querySelector("code");
@@ -569,8 +562,7 @@
       el.sendBtn.disabled = false;
       return;
     }
-    const hasText = Boolean(el.chatInput.value.trim()) || Boolean(pendingAttachment);
-    el.sendBtn.disabled = !hasText;
+    el.sendBtn.disabled = !el.chatInput.value.trim();
   }
 
   function setStreamingUi(isStreaming) {
@@ -579,89 +571,59 @@
     el.sendBtn.classList.toggle("streaming", isStreaming);
     sendIcon.classList.toggle("hidden", isStreaming);
     stopIcon.classList.toggle("hidden", !isStreaming);
-    el.sendBtn.title = isStreaming ? "Dừng tạo phản hồi" : "Gửi tin nhắn";
+    const label = isStreaming ? t("stopTitle") : t("sendTitle");
+    el.sendBtn.title = label;
+    el.sendBtn.setAttribute("aria-label", label);
     updateSendButtonState();
   }
 
   async function sendMessage(rawPrompt) {
     if (activeAbortController) return;
-    let content = (rawPrompt ?? el.chatInput.value).trim();
-    if (!content && !pendingAttachment) return;
-
-    if (pendingAttachment) {
-      const attBlock = `[Tệp đính kèm: ${pendingAttachment.name}]\n\`\`\`\n${pendingAttachment.content}\n\`\`\``;
-      content = content ? `${content}\n\n${attBlock}` : attBlock;
-      clearAttachment();
-    }
+    const content = (rawPrompt ?? el.chatInput.value).trim();
+    if (!content) return;
 
     el.chatInput.value = "";
     autoResizeInput();
 
-    let conv = getActiveConversation();
-    if (!conv) {
-      conv = {
-        id: `chat-${Date.now()}`,
-        title: content.slice(0, 46) + (content.length > 46 ? "…" : ""),
-        updatedAt: Date.now(),
-        messages: [],
-      };
-      state.conversations.unshift(conv);
-      state.activeChatId = conv.id;
-    }
-
-    conv.messages.push({ role: "user", content });
-    conv.updatedAt = Date.now();
+    messages.push({ role: "user", content });
     const assistantMsg = { role: "assistant", content: "", streaming: true };
-    conv.messages.push(assistantMsg);
+    messages.push(assistantMsg);
 
-    saveState();
-    renderHistory();
     renderActiveChat();
-
-    await streamAssistantReply(conv, assistantMsg);
+    await streamAssistantReply(messages, sessionId, assistantMsg);
   }
 
   async function regenerateLastTurn() {
-    if (activeAbortController) return;
-    const conv = getActiveConversation();
-    if (!conv || !conv.messages.length) return;
+    if (activeAbortController || !messages.length) return;
 
-    if (conv.messages[conv.messages.length - 1].role === "assistant") {
-      conv.messages.pop();
+    if (messages[messages.length - 1].role === "assistant") {
+      messages.pop();
     }
     const assistantMsg = { role: "assistant", content: "", streaming: true };
-    conv.messages.push(assistantMsg);
+    messages.push(assistantMsg);
     renderActiveChat();
-    await streamAssistantReply(conv, assistantMsg);
+    await streamAssistantReply(messages, sessionId, assistantMsg);
   }
 
-  async function streamAssistantReply(conv, assistantMsg) {
+  async function streamAssistantReply(activeMessages, activeSessionId, assistantMsg) {
     const controller = new AbortController();
     activeAbortController = controller;
     setStreamingUi(true);
 
-    const historyPayload = conv.messages
+    const historyPayload = activeMessages
       .slice(0, -1)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    const effectiveModel = state.selectedModel;
-
     const reqBody = {
       messages: historyPayload,
-      model: effectiveModel,
+      model: state.selectedModel,
+      session_id: activeSessionId,
       temperature: Number(state.settings.temperature),
       top_p: Number(state.settings.topP),
       top_k: Number(state.settings.topK),
       repetition_penalty: Number(state.settings.repetitionPenalty),
       max_tokens: Number(state.settings.maxTokens),
     };
-    const customServerUrl = (state.settings.serverUrl || "").trim();
-    if (customServerUrl) {
-      reqBody.server_url = customServerUrl;
-      if (sessionServerApiKey) {
-        reqBody.api_key = sessionServerApiKey;
-      }
-    }
 
     try {
       const resp = await fetch(apiUrl("/api/chat/completions"), {
@@ -689,6 +651,7 @@
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (messages !== activeMessages) break;
         buffer += decoder.decode(value, { stream: true });
 
         const parts = buffer.split("\n\n");
@@ -718,12 +681,12 @@
     } catch (err) {
       if (err.name === "AbortError") {
         if (!assistantMsg.content) {
-          assistantMsg.content = "*(Đã dừng phản hồi)*";
+          assistantMsg.content = t("stoppedNote");
         }
       } else {
         assistantMsg.content = err?.message
-          ? `Không thể gửi yêu cầu: ${err.message}`
-          : "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.";
+          ? `${t("requestFailedPrefix")} ${err.message}`
+          : t("serverOfflineMsg");
       }
     } finally {
       assistantMsg.streaming = false;
@@ -731,12 +694,8 @@
         activeAbortController = null;
         setStreamingUi(false);
       }
-      if (state.conversations.some((c) => c.id === conv.id)) {
-        conv.updatedAt = Date.now();
-        saveState();
-        if (state.activeChatId === conv.id) {
-          renderActiveChat();
-        }
+      if (messages === activeMessages) {
+        renderActiveChat();
       }
     }
   }
@@ -750,14 +709,6 @@
     }
   }
 
-  function clearAttachment() {
-    pendingAttachment = null;
-    el.attachmentBadge.classList.add("hidden");
-    el.attachmentName.textContent = "";
-    el.fileInput.value = "";
-    updateSendButtonState();
-  }
-
   function openModal(modalEl) {
     modalEl.classList.remove("hidden");
   }
@@ -769,8 +720,6 @@
   function openSettingsModal() {
     el.settingTheme.value = state.settings.theme;
     el.settingLang.value = state.settings.lang;
-    el.settingServerUrl.value = state.settings.serverUrl || "";
-    el.settingServerApiKey.value = sessionServerApiKey || "";
     el.settingTemp.value = state.settings.temperature;
     el.settingTopP.value = state.settings.topP;
     el.settingTopK.value = state.settings.topK;
@@ -888,58 +837,6 @@
       }
     });
 
-    el.attachBtn.addEventListener("click", () => el.fileInput.click());
-    el.fileInput.addEventListener("change", () => {
-      const file = el.fileInput.files?.[0];
-      if (!file) return;
-      if (file.size > 64 * 1024) {
-        showToast("Vui lòng chọn tệp văn bản nhỏ hơn 64KB.");
-        el.fileInput.value = "";
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        pendingAttachment = { name: file.name, content: String(reader.result || "") };
-        el.attachmentName.textContent = file.name;
-        el.attachmentBadge.classList.remove("hidden");
-        updateSendButtonState();
-      };
-      reader.readAsText(file);
-    });
-    el.removeAttachmentBtn.addEventListener("click", clearAttachment);
-
-    el.micBtn.addEventListener("click", () => {
-      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRec) {
-        showToast("Trình duyệt không hỗ trợ Speech Recognition (Voice Placeholder).");
-        return;
-      }
-      if (isRecording && recognition) {
-        recognition.stop();
-        return;
-      }
-      recognition = new SpeechRec();
-      recognition.lang = state.settings.lang === "en" ? "en-US" : "vi-VN";
-      recognition.interimResults = false;
-      recognition.onstart = () => {
-        isRecording = true;
-        el.micBtn.classList.add("recording");
-      };
-      recognition.onresult = (event) => {
-        const transcript = event.results?.[0]?.[0]?.transcript || "";
-        if (transcript) {
-          el.chatInput.value = (el.chatInput.value ? el.chatInput.value + " " : "") + transcript;
-          autoResizeInput();
-        }
-      };
-      recognition.onerror = () => showToast("Không thể thu âm từ micro.");
-      recognition.onend = () => {
-        isRecording = false;
-        el.micBtn.classList.remove("recording");
-      };
-      recognition.start();
-    });
-
     [el.settingTemp, el.settingTopP, el.settingTopK, el.settingRepPenalty, el.settingMaxTokens].forEach((input) => {
       input.addEventListener("input", syncSliderLabels);
     });
@@ -951,64 +848,46 @@
       updateStatusIndicators();
       saveState();
       openSettingsModal();
-      showToast("Đã khôi phục cài đặt mặc định.");
+      showToast(t("settingsResetToast"));
     });
 
-    el.saveSettingsBtn.addEventListener("click", async () => {
-      const nextServerUrl = el.settingServerUrl.value.trim();
-      const nextApiKey = el.settingServerApiKey.value.trim();
-
-      state.settings = {
+    el.saveSettingsBtn.addEventListener("click", () => {
+      state.settings = sanitizeSettings({
         theme: el.settingTheme.value,
         lang: el.settingLang.value,
-        serverUrl: nextServerUrl,
-        temperature: Number(el.settingTemp.value),
-        topP: Number(el.settingTopP.value),
-        topK: Number(el.settingTopK.value),
-        repetitionPenalty: Number(el.settingRepPenalty.value),
-        maxTokens: Number(el.settingMaxTokens.value),
-      };
-      sessionServerApiKey = nextApiKey;
-
-      if (nextServerUrl || nextApiKey) {
-        try {
-          const payload = { server_url: nextServerUrl };
-          if (nextApiKey) payload.api_key = nextApiKey;
-          const res = await fetch(apiUrl("/api/settings/inference"), {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-          if (res.status === 400) {
-            const errData = await res.json().catch(() => ({}));
-            showToast(errData.detail || "Inference Server URL không hợp lệ.");
-            return;
-          }
-        } catch {
-          // Non-blocking when offline or endpoint disabled
-        }
-      }
+        temperature: el.settingTemp.value,
+        topP: el.settingTopP.value,
+        topK: el.settingTopK.value,
+        repetitionPenalty: el.settingRepPenalty.value,
+        maxTokens: el.settingMaxTokens.value,
+      });
 
       applyTheme(state.settings.theme);
       applyLanguage();
       updateStatusIndicators();
       saveState();
       closeModal(el.settingsModal);
-      showToast("Đã lưu cài đặt!");
+      showToast(t("settingsSavedToast"));
     });
   }
 
   function drawWelcomeWave() {
     const wave = document.querySelector(".hero-wave");
+    if (!wave) return;
     for (let i = 0; i < 32; i++) {
       const line = document.createElementNS(wave.namespaceURI, "path");
       line.setAttribute("stroke", `hsl(${170 + i * 2.6} 85% 72%)`);
-      line.setAttribute("d", `M0 60 Q90 ${65+i} 180 ${55-i} T320 ${15+i*3} S460 ${130-i*5} 520 60 T640 60`);
+      line.setAttribute("d", `M0 60 Q90 ${65 + i} 180 ${55 - i} T320 ${15 + i * 3} S460 ${130 - i * 5} 520 60 T640 60`);
       wave.appendChild(line);
     }
   }
 
   function init() {
+    window.ViMindUI = {
+      apiUrl,
+      showToast,
+      closeMobileSidebar,
+    };
     drawWelcomeWave();
     applyTheme(state.settings.theme);
     bindEvents();

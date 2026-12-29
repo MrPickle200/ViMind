@@ -1,0 +1,587 @@
+(() => {
+  "use strict";
+
+  const TOKEN_KEY = "vimind_admin_token";
+  const ui = window.ViMindUI || {
+    apiUrl: (path) => `${String(window.VIMIND_API_BASE || "").replace(/\/+$/, "")}${path}`,
+    showToast: () => {},
+    closeMobileSidebar: () => {},
+  };
+
+  let adminOpen = false;
+  let adminToken = readToken();
+
+  const el = {
+    mainArea: document.querySelector(".main-area"),
+    chatViewport: document.getElementById("chat-viewport"),
+    composerDock: document.querySelector(".composer-dock"),
+    navChatBtn: document.getElementById("nav-chat-btn"),
+    navAdminBtn: document.getElementById("nav-admin-btn"),
+    topbarAdminBtn: document.getElementById("topbar-admin-btn"),
+    adminPanel: document.getElementById("admin-panel"),
+    adminBackChatBtn: document.getElementById("admin-back-chat-btn"),
+    adminLogoutBtn: document.getElementById("admin-logout-btn"),
+    authCard: document.getElementById("admin-auth-card"),
+    authForm: document.getElementById("admin-auth-form"),
+    tokenInput: document.getElementById("admin-token-input"),
+    unlockBtn: document.getElementById("admin-unlock-btn"),
+    authError: document.getElementById("admin-auth-error"),
+    dashboard: document.getElementById("admin-dashboard"),
+    infModeBadge: document.getElementById("admin-inference-mode-badge"),
+    infForm: document.getElementById("admin-inference-form"),
+    infMode: document.getElementById("admin-inf-mode"),
+    infApiType: document.getElementById("admin-inf-api-type"),
+    infBaseUrl: document.getElementById("admin-inf-base-url"),
+    infModel: document.getElementById("admin-inf-model"),
+    infApiKey: document.getElementById("admin-inf-api-key"),
+    infKeyHint: document.getElementById("admin-inf-key-hint"),
+    infTestBtn: document.getElementById("admin-inf-test-btn"),
+    infSaveBtn: document.getElementById("admin-inf-save-btn"),
+    infResult: document.getElementById("admin-inf-result"),
+    trafficDays: document.getElementById("admin-traffic-days"),
+    trafficRefreshBtn: document.getElementById("admin-traffic-refresh-btn"),
+    trafficError: document.getElementById("admin-traffic-error"),
+    cfBadge: document.getElementById("admin-cf-badge"),
+    cfNote: document.getElementById("admin-cf-note"),
+    cfMetrics: document.getElementById("admin-cf-metrics"),
+    cfRequests: document.getElementById("cf-requests"),
+    cfPageviews: document.getElementById("cf-pageviews"),
+    cfBytes: document.getElementById("cf-bytes"),
+    cfUniques: document.getElementById("cf-uniques"),
+    cfChart: document.getElementById("admin-cf-chart"),
+    dbBackendBadge: document.getElementById("admin-db-backend-badge"),
+    dbSessions: document.getElementById("db-sessions"),
+    dbMessages: document.getElementById("db-messages"),
+    dbTurns24h: document.getElementById("db-turns-24h"),
+    dbBreakdown: document.getElementById("admin-db-breakdown"),
+    recentTurnsBody: document.getElementById("admin-recent-turns-body"),
+  };
+
+  function readToken() {
+    try {
+      return sessionStorage.getItem(TOKEN_KEY) || "";
+    } catch {
+      return "";
+    }
+  }
+
+  function writeToken(token) {
+    adminToken = token;
+    try {
+      if (token) {
+        sessionStorage.setItem(TOKEN_KEY, token);
+      } else {
+        sessionStorage.removeItem(TOKEN_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function formatNumber(value) {
+    const num = Number(value);
+    return Number.isFinite(num) ? num.toLocaleString("en-US") : "—";
+  }
+
+  function formatBytes(value) {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num < 0) return "—";
+    if (num < 1024) return `${num} B`;
+    const units = ["KB", "MB", "GB", "TB"];
+    let size = num;
+    let idx = -1;
+    while (size >= 1024 && idx < units.length - 1) {
+      size /= 1024;
+      idx += 1;
+    }
+    return `${size.toFixed(size >= 10 ? 1 : 2)} ${units[idx]}`;
+  }
+
+  function formatTime(raw) {
+    if (!raw) return "—";
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return String(raw);
+    return dt.toLocaleString("en-US", {
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+
+  function shortSession(id) {
+    const s = String(id || "");
+    if (!s) return "—";
+    return s.length > 12 ? `${s.slice(0, 8)}…` : s;
+  }
+
+  function setAlert(node, variant, message) {
+    if (!message) {
+      node.textContent = "";
+      node.className = "admin-alert hidden";
+      return;
+    }
+    node.textContent = message;
+    node.className = `admin-alert ${variant}`;
+  }
+
+  function authHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (adminToken) {
+      headers.Authorization = `Bearer ${adminToken}`;
+    }
+    return headers;
+  }
+
+  async function adminFetch(path, options = {}) {
+    const resp = await fetch(ui.apiUrl(path), {
+      ...options,
+      headers: authHeaders(options.headers || {}),
+    });
+    let data = null;
+    try {
+      data = await resp.json();
+    } catch {
+      data = null;
+    }
+    return { resp, data };
+  }
+
+  function authErrorMessage(status, data) {
+    if (data?.detail) return String(data.detail);
+    if (status === 401) return "Missing or invalid admin Bearer token.";
+    if (status === 403) return "Admin token rejected.";
+    if (status === 503) return "Admin authentication is not configured on the server (VIMIND_ADMIN_TOKEN).";
+    return `Authentication failed (HTTP ${status}).`;
+  }
+
+  function setPanelOpen(open) {
+    adminOpen = open;
+    el.adminPanel.classList.toggle("hidden", !open);
+    el.chatViewport.classList.toggle("hidden", open);
+    el.composerDock.classList.toggle("hidden", open);
+    el.mainArea.classList.toggle("admin-open", open);
+    el.navAdminBtn.classList.toggle("active", open);
+    el.navChatBtn.classList.toggle("active", !open);
+    el.topbarAdminBtn.classList.toggle("active", open);
+    ui.closeMobileSidebar();
+
+    if (open) {
+      if (adminToken) {
+        unlockAndLoad(adminToken, true);
+      } else {
+        showLockedView();
+      }
+    }
+  }
+
+  function showLockedView(errorMsg = "") {
+    el.authCard.classList.remove("hidden");
+    el.dashboard.classList.add("hidden");
+    el.adminLogoutBtn.classList.add("hidden");
+    setAlert(el.authError, "error", errorMsg);
+  }
+
+  function showUnlockedView() {
+    el.authCard.classList.add("hidden");
+    el.dashboard.classList.remove("hidden");
+    el.adminLogoutBtn.classList.remove("hidden");
+    setAlert(el.authError, "", "");
+  }
+
+  function renderInferenceConfig(cfg) {
+    const mode = cfg?.mode === "llama" ? "llama" : "mock";
+    el.infMode.value = mode;
+    el.infApiType.value = cfg?.api_type === "completions" ? "completions" : "chat";
+    el.infBaseUrl.value = cfg?.base_url || "";
+    el.infModel.value = cfg?.model || "vimind-176m";
+    el.infApiKey.value = "";
+
+    const hasKey = Boolean(cfg?.has_api_key);
+    el.infApiKey.placeholder = hasKey ? "(saved)" : "Optional bearer key";
+    el.infKeyHint.textContent = hasKey
+      ? "A server API key is saved. Leave blank to keep the existing key."
+      : "No server API key saved.";
+
+    el.infModeBadge.textContent = mode.toUpperCase();
+    el.infModeBadge.className = `admin-status-badge ${mode === "llama" ? "online" : "muted"}`;
+  }
+
+  function normalizeCloudflare(raw) {
+    const cf = raw && typeof raw === "object" ? raw : {};
+    return {
+      configured: Boolean(cf.configured),
+      error: cf.error ? String(cf.error) : "",
+      message: cf.message ? String(cf.message) : "",
+      requests: cf.requests ?? 0,
+      pageViews: cf.page_views ?? 0,
+      bytes: cf.bytes ?? 0,
+      uniques: cf.unique_visitors ?? 0,
+      daily: Array.isArray(cf.daily) ? cf.daily : [],
+    };
+  }
+
+  function normalizeDatabase(raw) {
+    const db = raw?.storage && typeof raw.storage === "object" ? raw.storage : {};
+    return {
+      backend: String(db.backend || "unknown").toUpperCase(),
+      error: db.error ? String(db.error) : "",
+      totalSessions: db.total_sessions ?? 0,
+      totalMessages: db.total_messages ?? 0,
+      turns24h: db.turns_last_24h ?? 0,
+      breakdown: db.by_backend && typeof db.by_backend === "object" ? db.by_backend : {},
+      recentTurns: Array.isArray(db.recent_turns) ? db.recent_turns : [],
+    };
+  }
+
+  function renderCloudflare(raw) {
+    const cf = normalizeCloudflare(raw);
+    el.cfChart.innerHTML = "";
+
+    if (!cf.configured) {
+      el.cfBadge.textContent = "Not Configured";
+      el.cfBadge.className = "admin-status-badge warn";
+      el.cfMetrics.classList.add("hidden");
+      setAlert(
+        el.cfNote,
+        "info",
+        cf.message ||
+          "Cloudflare Analytics is not configured. Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ZONE_ID on the server to display edge traffic."
+      );
+      return;
+    }
+
+    if (cf.error) {
+      el.cfBadge.textContent = "Error";
+      el.cfBadge.className = "admin-status-badge error";
+      el.cfMetrics.classList.add("hidden");
+      setAlert(el.cfNote, "error", cf.error);
+      return;
+    }
+
+    el.cfBadge.textContent = "Connected";
+    el.cfBadge.className = "admin-status-badge online";
+    el.cfMetrics.classList.remove("hidden");
+    setAlert(el.cfNote, "", "");
+
+    el.cfRequests.textContent = formatNumber(cf.requests);
+    el.cfPageviews.textContent = formatNumber(cf.pageViews);
+    el.cfBytes.textContent = formatBytes(cf.bytes);
+    el.cfUniques.textContent = formatNumber(cf.uniques);
+
+    if (!cf.daily.length) return;
+
+    const maxReq = Math.max(
+      1,
+      ...cf.daily.map((d) => Number(d?.requests ?? 0) || 0)
+    );
+    const chartWrap = document.createElement("div");
+    chartWrap.className = "bar-chart-grid";
+
+    for (const point of cf.daily) {
+      const value = Number(point?.requests ?? 0) || 0;
+      const pct = Math.max(value > 0 ? 6 : 2, Math.round((value / maxReq) * 100));
+      const dateStr = String(point?.date || point?.day || "");
+      const label = dateStr.length >= 5 ? dateStr.slice(-5) : dateStr;
+
+      const col = document.createElement("div");
+      col.className = "bar-col";
+      col.title = `${dateStr}: ${formatNumber(value)} requests`;
+
+      const barTrack = document.createElement("div");
+      barTrack.className = "bar-track";
+
+      const barFill = document.createElement("div");
+      barFill.className = "bar-fill";
+      barFill.style.height = `${pct}%`;
+
+      const barLabel = document.createElement("span");
+      barLabel.className = "bar-label mono";
+      barLabel.textContent = label;
+
+      barTrack.appendChild(barFill);
+      col.appendChild(barTrack);
+      col.appendChild(barLabel);
+      chartWrap.appendChild(col);
+    }
+
+    el.cfChart.appendChild(chartWrap);
+  }
+
+  function renderDatabase(raw) {
+    const db = normalizeDatabase(raw);
+
+    el.dbBackendBadge.textContent = db.backend;
+    el.dbBackendBadge.className = `admin-status-badge ${
+      db.error ? "error" : db.backend === "SUPABASE" ? "online" : db.backend === "SQLITE" ? "info" : "muted"
+    }`;
+    if (db.error) {
+      setAlert(el.trafficError, "error", db.error);
+    }
+
+    el.dbSessions.textContent = formatNumber(db.totalSessions);
+    el.dbMessages.textContent = formatNumber(db.totalMessages);
+    el.dbTurns24h.textContent = formatNumber(db.turns24h);
+
+    el.dbBreakdown.innerHTML = "";
+    const keys = ["mock", "llama", "fallback", "error"];
+    const extraKeys = Object.keys(db.breakdown).filter((k) => !keys.includes(k));
+    for (const key of [...keys, ...extraKeys]) {
+      if (!(key in db.breakdown) && !keys.includes(key)) continue;
+      const pill = document.createElement("span");
+      pill.className = `breakdown-pill backend-${key}`;
+
+      const name = document.createElement("span");
+      name.textContent = key;
+
+      const count = document.createElement("strong");
+      count.className = "mono";
+      count.textContent = formatNumber(db.breakdown[key] ?? 0);
+
+      pill.appendChild(name);
+      pill.appendChild(count);
+      el.dbBreakdown.appendChild(pill);
+    }
+
+    el.recentTurnsBody.innerHTML = "";
+    if (!db.recentTurns.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "admin-table-empty";
+      td.textContent = "No turns recorded yet.";
+      tr.appendChild(td);
+      el.recentTurnsBody.appendChild(tr);
+      return;
+    }
+
+    for (const turn of db.recentTurns) {
+      const tr = document.createElement("tr");
+
+      const tdTime = document.createElement("td");
+      tdTime.className = "mono nowrap";
+      tdTime.textContent = formatTime(turn?.created_at || turn?.ts || turn?.timestamp);
+
+      const tdSession = document.createElement("td");
+      tdSession.className = "mono nowrap";
+      tdSession.title = String(turn?.session_id || "");
+      tdSession.textContent = shortSession(turn?.session_id);
+
+      const tdModel = document.createElement("td");
+      tdModel.className = "mono nowrap";
+      tdModel.textContent = String(turn?.model || "—");
+
+      const tdBackend = document.createElement("td");
+      const badge = document.createElement("span");
+      const backendName = String(turn?.backend || "unknown").toLowerCase();
+      badge.className = `table-backend-badge backend-${backendName}`;
+      badge.textContent = backendName;
+      tdBackend.appendChild(badge);
+
+      const tdPrompt = document.createElement("td");
+      tdPrompt.className = "prompt-preview-cell";
+      tdPrompt.textContent = String(turn?.user_preview || "—");
+
+      const tdLatency = document.createElement("td");
+      tdLatency.className = "mono nowrap";
+      tdLatency.textContent =
+        turn?.latency_ms != null && Number.isFinite(Number(turn.latency_ms))
+          ? `${Math.round(Number(turn.latency_ms))} ms`
+          : "—";
+
+      tr.appendChild(tdTime);
+      tr.appendChild(tdSession);
+      tr.appendChild(tdModel);
+      tr.appendChild(tdBackend);
+      tr.appendChild(tdPrompt);
+      tr.appendChild(tdLatency);
+      el.recentTurnsBody.appendChild(tr);
+    }
+  }
+
+  async function loadTraffic() {
+    const days = Number(el.trafficDays.value) || 7;
+    el.trafficRefreshBtn.disabled = true;
+    setAlert(el.trafficError, "", "");
+
+    try {
+      const { resp, data } = await adminFetch(`/api/admin/traffic?days=${encodeURIComponent(days)}`);
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.trafficError, "error", data?.detail || `Failed to load traffic (HTTP ${resp.status}).`);
+        return;
+      }
+      renderCloudflare(data?.cloudflare);
+      renderDatabase(data);
+    } catch {
+      setAlert(el.trafficError, "error", "Could not reach /api/admin/traffic.");
+    } finally {
+      el.trafficRefreshBtn.disabled = false;
+    }
+  }
+
+  async function unlockAndLoad(candidateToken, silentAuto = false) {
+    const token = candidateToken.trim();
+    if (!token) {
+      showLockedView("Please enter an admin Bearer token.");
+      return;
+    }
+
+    const previous = adminToken;
+    adminToken = token;
+    el.unlockBtn.disabled = true;
+    setAlert(el.authError, "", "");
+
+    try {
+      const { resp, data } = await adminFetch("/api/admin/inference");
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        adminToken = previous;
+        showLockedView(data?.detail || `Failed to verify admin token (HTTP ${resp.status}).`);
+        return;
+      }
+
+      writeToken(token);
+      el.tokenInput.value = "";
+      showUnlockedView();
+      renderInferenceConfig(data?.config || {});
+      setAlert(el.infResult, "", "");
+      await loadTraffic();
+      if (!silentAuto) {
+        ui.showToast("Admin console unlocked.");
+      }
+    } catch {
+      adminToken = previous;
+      showLockedView("Could not reach the server to verify admin token.");
+    } finally {
+      el.unlockBtn.disabled = false;
+    }
+  }
+
+  async function handleTestInference() {
+    el.infTestBtn.disabled = true;
+    setAlert(el.infResult, "info", "Testing connection…");
+
+    const payload = {
+      base_url: el.infBaseUrl.value.trim(),
+    };
+    const key = el.infApiKey.value.trim();
+    if (key) payload.api_key = key;
+
+    try {
+      const { resp, data } = await adminFetch("/api/admin/inference/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.infResult, "error", data?.detail || `Connection test failed (HTTP ${resp.status}).`);
+        return;
+      }
+
+      const reachable = Boolean(data?.reachable);
+      const modelsList = Array.isArray(data?.models) && data.models.length ? ` Models: ${data.models.join(", ")}.` : "";
+      setAlert(
+        el.infResult,
+        reachable ? "online" : "warn",
+        `${data?.message || (reachable ? "Server reachable." : "Server unreachable.")}${modelsList}`
+      );
+    } catch {
+      setAlert(el.infResult, "error", "Could not reach /api/admin/inference/test.");
+    } finally {
+      el.infTestBtn.disabled = false;
+    }
+  }
+
+  async function handleSaveInference(e) {
+    e.preventDefault();
+    el.infSaveBtn.disabled = true;
+    setAlert(el.infResult, "", "");
+
+    const payload = {
+      mode: el.infMode.value === "llama" ? "llama" : "mock",
+      api_type: el.infApiType.value === "completions" ? "completions" : "chat",
+      base_url: el.infBaseUrl.value.trim(),
+      model: el.infModel.value.trim() || "vimind-176m",
+    };
+    const key = el.infApiKey.value.trim();
+    if (key) {
+      payload.api_key = key;
+    }
+
+    try {
+      const { resp, data } = await adminFetch("/api/admin/inference", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.infResult, "error", data?.detail || `Failed to save config (HTTP ${resp.status}).`);
+        return;
+      }
+      renderInferenceConfig(data?.config || {});
+      setAlert(el.infResult, "online", "Inference configuration saved.");
+      ui.showToast("Inference config saved.");
+    } catch {
+      setAlert(el.infResult, "error", "Could not reach /api/admin/inference.");
+    } finally {
+      el.infSaveBtn.disabled = false;
+    }
+  }
+
+  function handleLogout() {
+    writeToken("");
+    el.tokenInput.value = "";
+    setAlert(el.infResult, "", "");
+    setAlert(el.trafficError, "", "");
+    showLockedView("");
+    ui.showToast("Signed out of Admin Console.");
+  }
+
+  function bindEvents() {
+    el.navChatBtn.addEventListener("click", () => setPanelOpen(false));
+    el.navAdminBtn.addEventListener("click", () => setPanelOpen(true));
+    el.topbarAdminBtn.addEventListener("click", () => setPanelOpen(!adminOpen));
+    el.adminBackChatBtn.addEventListener("click", () => setPanelOpen(false));
+    el.adminLogoutBtn.addEventListener("click", handleLogout);
+
+    document.addEventListener("vimind:new-chat", () => {
+      if (adminOpen) setPanelOpen(false);
+    });
+
+    el.authForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      unlockAndLoad(el.tokenInput.value);
+    });
+
+    el.infTestBtn.addEventListener("click", handleTestInference);
+    el.infForm.addEventListener("submit", handleSaveInference);
+    el.trafficDays.addEventListener("change", loadTraffic);
+    el.trafficRefreshBtn.addEventListener("click", loadTraffic);
+  }
+
+  function init() {
+    if (!el.adminPanel) return;
+    bindEvents();
+  }
+
+  init();
+})();
