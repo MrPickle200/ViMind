@@ -11,7 +11,7 @@ Health and models report whether the ViMind gateway is ready, avoid leaking conn
 
 ## How to get to it (user POV)
 
-- Load `/` in a browser; the SPA calls `GET /api/models` (via `window.VIMIND_API_BASE` when deployed cross-origin, falling back to built-in defaults on error). The SPA does not call `/api/health`.
+- Load `/` or `/admin` in a browser; `app.js` calls `GET /api/models` (via `window.VIMIND_API_BASE` when deployed cross-origin, falling back to built-in defaults on error). The SPA does not call `/api/health`.
 - Query `GET /api/health` or `GET /api/models` directly over HTTP.
 
 ## Driving it with verify_vimind.py

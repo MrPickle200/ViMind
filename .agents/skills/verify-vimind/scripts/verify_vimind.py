@@ -69,12 +69,16 @@ def cmd_launch(args: argparse.Namespace) -> int:
 
     env = os.environ.copy()
     env.pop("VIMIND_CORS_ORIGINS", None)
+    # Set to empty string (not pop) so _load_dotenv's setdefault() won't pull live creds from .env.
+    env["SUPABASE_URL"] = ""
+    env["SUPABASE_SERVICE_ROLE_KEY"] = ""
+    env["CLOUDFLARE_API_TOKEN"] = ""
+    env["CLOUDFLARE_ZONE_ID"] = ""
     env["HOST"] = "127.0.0.1"
     env["PORT"] = str(args.port)
     env["VIMIND_BACKEND"] = "mock"
     env["VIMIND_ADMIN_TOKEN"] = VERIFY_ADMIN_TOKEN
     env["VIMIND_ALLOW_LOCAL_ADMIN"] = "0"
-    env["VIMIND_ALLOW_UI_CONFIG"] = "0"
     env["VIMIND_ALLOW_PRIVATE_INFERENCE_URL"] = "0"
 
     log_fh = log_path.open("w", encoding="utf-8")
@@ -257,32 +261,63 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
     return record
 
 
-def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
-    # Include spoofed mode/base_url to prove server ignores client overrides
-    req_body = {
-        "messages": [{"role": "user", "content": "Giải phương trình 3x + 7 = 22 từng bước."}],
-        "model": "vimind-176m",
-        "mode": "llama",
-        "base_url": "http://169.254.169.254/latest/meta-data",
-        "temperature": 0.6,
-        "top_p": 0.9,
-        "top_k": 40,
-        "repetition_penalty": 1.15,
-        "max_tokens": 256,
-    }
+def _stream_sse_post(base_url: str, req_body: dict[str, Any]) -> tuple[int, str, str]:
     chunks: list[str] = []
     with httpx.stream("POST", f"{base_url}/api/chat/completions", json=req_body, timeout=30.0) as resp:
         status = resp.status_code
         content_type = resp.headers.get("content-type", "")
         for piece in resp.iter_text():
             chunks.append(piece)
-    raw_sse = "".join(chunks)
+    return status, content_type, "".join(chunks)
+
+
+def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    # Include spoofed mode/base_url/server_url/api_key to prove server ignores client overrides
+    test_session_id = f"verify-sse-{int(time.time())}"
+    req_body = {
+        "messages": [{"role": "user", "content": "Solve 3x + 7 = 22 step by step."}],
+        "model": "vimind-176m",
+        "session_id": test_session_id,
+        "mode": "llama",
+        "base_url": "http://169.254.169.254/latest/meta-data",
+        "server_url": "http://169.254.169.254/latest/meta-data",
+        "api_key": "ignored-client-key",
+        "temperature": 0.6,
+        "top_p": 0.9,
+        "top_k": 40,
+        "repetition_penalty": 1.15,
+        "max_tokens": 256,
+    }
+    status, content_type, raw_sse = _stream_sse_post(base_url, req_body)
     (ev_dir / "mock-chat-sse.sse.txt").write_text(raw_sse, encoding="utf-8")
 
     events, saw_done = _parse_sse(raw_sse)
     deltas = [e["content"] for e in events if e.get("type") == "delta"]
     metas = [e for e in events if e.get("type") == "meta"]
     full_reply = "".join(deltas)
+    english_reply_ok = "Let's solve this linear equation step by step:" in full_reply and "x = 5" in full_reply
+    session_id_echoed = bool(metas and metas[0].get("session_id") == test_session_id)
+
+    # Also verify Vietnamese prompt still returns Vietnamese mock reply
+    vi_session_id = f"verify-sse-vi-{int(time.time())}"
+    vi_status, _, vi_raw_sse = _stream_sse_post(
+        base_url,
+        {
+            "messages": [{"role": "user", "content": "Giải phương trình 3x + 7 = 22 từng bước."}],
+            "model": "vimind-176m",
+            "session_id": vi_session_id,
+        },
+    )
+    vi_events, vi_saw_done = _parse_sse(vi_raw_sse)
+    vi_reply = "".join(e["content"] for e in vi_events if e.get("type") == "delta")
+    vi_metas = [e for e in vi_events if e.get("type") == "meta"]
+    vietnamese_reply_ok = (
+        vi_status == 200
+        and vi_saw_done
+        and bool(vi_metas and vi_metas[0].get("backend") == "mock" and vi_metas[0].get("session_id") == vi_session_id)
+        and "Cùng giải phương trình bậc nhất từng bước nhé:" in vi_reply
+        and "x = 5" in vi_reply
+    )
 
     bad_req = {**req_body, "temperature": 9.9}
     bad_resp = httpx.post(f"{base_url}/api/chat/completions", json=bad_req, timeout=5.0)
@@ -309,22 +344,19 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
             timeout=5.0,
         ).status_code == 422,
     }
-    ssrf_resp = httpx.post(
-        f"{base_url}/api/chat/completions",
-        json={"messages": req_body["messages"], "server_url": "http://169.254.169.254/latest/meta-data"},
-        timeout=5.0,
-    )
 
+    client_override_ignored = bool(metas and metas[0].get("backend") == "mock")
     passed = (
         status == 200
         and "text/event-stream" in content_type
         and len(deltas) > 0
         and len(metas) == 1
-        and metas[0].get("backend") == "mock"
+        and client_override_ignored
+        and session_id_echoed
         and saw_done
-        and "x = 5" in full_reply
+        and english_reply_ok
+        and vietnamese_reply_ok
         and all(sampling_422.values())
-        and ssrf_resp.status_code == 400
     )
     record = {
         "feature": "mock-chat-sse",
@@ -335,11 +367,12 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "meta_count": len(metas),
         "meta": metas[0] if metas else None,
         "saw_done": saw_done,
-        "client_override_ignored": bool(metas and metas[0].get("backend") == "mock"),
-        "reply_contains_solution": "x = 5" in full_reply,
+        "session_id_echoed": session_id_echoed,
+        "client_override_ignored": client_override_ignored,
+        "english_reply_ok": english_reply_ok,
+        "vietnamese_reply_ok": vietnamese_reply_ok,
         "invalid_temperature_status": bad_resp.status_code,
         "sampling_bounds_422": sampling_422,
-        "ssrf_server_url_status": ssrf_resp.status_code,
     }
     _write_json(ev_dir / "mock-chat-sse.json", record)
     return record
@@ -349,6 +382,12 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
     unauth = httpx.get(f"{base_url}/api/admin/inference", timeout=5.0)
     wrong = httpx.get(
         f"{base_url}/api/admin/inference",
+        headers={"Authorization": "Bearer wrong-token"},
+        timeout=5.0,
+    )
+    traffic_unauth = httpx.get(f"{base_url}/api/admin/traffic?days=7", timeout=5.0)
+    traffic_wrong = httpx.get(
+        f"{base_url}/api/admin/traffic?days=7",
         headers={"Authorization": "Bearer wrong-token"},
         timeout=5.0,
     )
@@ -396,7 +435,11 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         json={"mode": "llama", "base_url": "https://metadata.google.internal/v1"},
         timeout=5.0,
     )
-    settings_unauth = httpx.put(f"{base_url}/api/settings/inference", json={"server_url": ""}, timeout=5.0)
+    removed_settings_resp = httpx.put(f"{base_url}/api/settings/inference", json={"server_url": ""}, timeout=5.0)
+    removed_settings_ok = removed_settings_resp.status_code in (404, 405)
+
+    config_log_path = REPO_ROOT / "web" / "inference-config.log"
+    log_offset = config_log_path.stat().st_size if config_log_path.exists() else 0
 
     # Verify non-empty key masking, preservation when omitted, and clearing with ""
     key_set = httpx.put(
@@ -427,18 +470,47 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and key_clear.json().get("config", {}).get("has_api_key") is False
     )
 
+    new_log_text = ""
+    if config_log_path.exists():
+        with config_log_path.open("r", encoding="utf-8", errors="replace") as fh:
+            fh.seek(log_offset)
+            new_log_text = fh.read()
+    admin_log_ok = (
+        "source=admin_ui" in new_log_text
+        and "****3456" in new_log_text
+        and "verify-secret-123456" not in new_log_text
+    )
+
+    traffic_resp = httpx.get(f"{base_url}/api/admin/traffic?days=7", headers=auth_hdr, timeout=5.0)
+    traffic_body = traffic_resp.json() if traffic_resp.status_code == 200 else {}
+    storage = traffic_body.get("storage", {})
+    cf = traffic_body.get("cloudflare", {})
+    traffic_ok = (
+        traffic_resp.status_code == 200
+        and traffic_body.get("ok") is True
+        and storage.get("backend") == "sqlite"
+        and isinstance(storage.get("total_sessions"), int)
+        and isinstance(storage.get("total_messages"), int)
+        and isinstance(storage.get("recent_turns"), list)
+        and cf.get("configured") is False
+    )
+
     get_cfg = authed_get.json().get("config", {}) if authed_get.status_code == 200 else {}
     masks_key = "api_key" not in get_cfg and "has_api_key" in get_cfg
 
     passed = (
         unauth.status_code == 401
         and wrong.status_code == 403
+        and traffic_unauth.status_code == 401
+        and traffic_wrong.status_code == 403
         and put_unauth.status_code == 401
         and probe_unauth.status_code == 401
-        and settings_unauth.status_code == 401
+        and removed_settings_ok
         and authed_get.status_code == 200
         and masks_key
         and key_lifecycle_ok
+        and admin_log_ok
+        and traffic_ok
         and empty_llama.status_code == 400
         and ssrf_metadata.status_code == 400
         and ssrf_loopback.status_code == 400
@@ -451,12 +523,18 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "ok": passed,
         "unauth_status": unauth.status_code,
         "wrong_token_status": wrong.status_code,
+        "traffic_unauth_status": traffic_unauth.status_code,
+        "traffic_wrong_status": traffic_wrong.status_code,
         "put_unauth_status": put_unauth.status_code,
         "probe_unauth_status": probe_unauth.status_code,
-        "settings_unauth_status": settings_unauth.status_code,
+        "removed_settings_inference_status": removed_settings_resp.status_code,
         "authed_get_status": authed_get.status_code,
         "masks_api_key": masks_key,
         "key_lifecycle_ok": key_lifecycle_ok,
+        "admin_log_ok": admin_log_ok,
+        "traffic_ok": traffic_ok,
+        "traffic_storage_backend": storage.get("backend"),
+        "traffic_cloudflare_configured": cf.get("configured"),
         "empty_llama_status": empty_llama.status_code,
         "ssrf_metadata_status": ssrf_metadata.status_code,
         "ssrf_loopback_status": ssrf_loopback.status_code,
@@ -473,15 +551,32 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "/": (
             "text/html",
             [
+                '<html lang="en" data-theme="dark">',
+                "What would you like to ask today?",
                 "chat-input",
                 "send-btn",
                 "theme-toggle-btn",
                 "settings-modal",
-                "setting-server-url",
-                "setting-server-api-key",
             ],
         ),
-        "/static/app.js": ("javascript", ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE"]),
+        "/admin": (
+            "text/html",
+            [
+                "admin-panel",
+                "admin-auth-form",
+                "admin-token-input",
+                "admin-inference-form",
+                "admin-traffic-card",
+                "admin-recent-turns-body",
+                "/static/admin.js",
+            ],
+        ),
+        "/admin/": ("text/html", ["admin-panel", "/static/admin.js"]),
+        "/static/app.js": (
+            "javascript",
+            ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE", "session_id"],
+        ),
+        "/static/admin.js": ("javascript", ["/api/admin/inference", "/api/admin/traffic", "vimind_admin_token"]),
         "/static/styles.css": ("text/css", []),
         "/assets/icon.png": ("image/png", []),
     }
@@ -493,6 +588,20 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "device-status-pill",
         "setting-admin-token",
         "window.VIMIND_API_BASE",
+        "admin-panel",
+        "admin-token-input",
+        "attach-btn",
+        "file-input",
+        "attachment-badge",
+        "mic-btn",
+        "chat-history-list",
+        "setting-server-url",
+        "setting-server-api-key",
+    ]
+    forbidden_on_app_js = [
+        "/api/settings/inference",
+        "setting-server-url",
+        "setting-server-api-key",
     ]
     results: dict[str, Any] = {}
     all_ok = True
@@ -501,7 +610,11 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         ct = r.headers.get("content-type", "")
         text = r.text if "image/" not in expected_ct else ""
         missing = [m for m in markers if m not in text]
-        leaked = [m for m in forbidden_on_index if m.lower() in text.lower()] if path == "/" else []
+        leaked: list[str] = []
+        if path == "/":
+            leaked = [m for m in forbidden_on_index if m.lower() in text.lower()]
+        elif path == "/static/app.js":
+            leaked = [m for m in forbidden_on_app_js if m.lower() in text.lower()]
         item_ok = r.status_code == 200 and expected_ct in ct and not missing and not leaked and len(r.content) > 0
         if not item_ok:
             all_ok = False
@@ -544,8 +657,20 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
 
         page.goto(base_url, wait_until="networkidle", timeout=15000)
         page.locator("#welcome-view").wait_for(state="visible", timeout=5000)
+        initial_lang = page.evaluate("document.documentElement.lang")
         welcome_text = page.locator(".hero-title").inner_text().strip()
         initial_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
+
+        removed_selectors = [
+            "#attach-btn",
+            "#file-input",
+            "#attachment-badge",
+            "#mic-btn",
+            "#chat-history-list",
+            "#setting-server-url",
+            "#setting-server-api-key",
+        ]
+        removed_absent = all(page.locator(sel).count() == 0 for sel in removed_selectors)
 
         shot_dark = ev_dir / "ui-welcome-dark.png"
         page.screenshot(path=str(shot_dark), full_page=False)
@@ -559,7 +684,7 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.locator("#theme-toggle-btn").click()
         restored_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
 
-        prompt = "Giải phương trình bậc nhất 3x + 7 = 22 từng bước."
+        prompt = "Solve 3x + 7 = 22 step by step."
         page.locator("#chat-input").fill(prompt)
         page.locator("#send-btn").click()
         page.locator(".msg-assistant-body").first.wait_for(state="visible", timeout=10000)
@@ -572,6 +697,7 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
             timeout=25000,
         )
         assistant_text = page.locator(".msg-assistant-body").first.inner_text()
+        english_stream_ok = "Let's solve this linear equation step by step:" in assistant_text and "x = 5" in assistant_text
         shot_chat = ev_dir / "ui-chat-streamed.png"
         page.screenshot(path=str(shot_chat), full_page=False)
         screenshots["chat_streamed"] = str(shot_chat)
@@ -580,45 +706,103 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.locator("#settings-modal").wait_for(state="visible", timeout=5000)
         settings_text = page.locator("#settings-modal").inner_text().lower()
         body_text = page.locator("body").inner_text().lower()
-        no_engine_ui = all(tok not in body_text and tok not in settings_text for tok in ("llama.cpp", "llama-server", "vllm", "admin token"))
+        no_engine_ui = all(
+            tok not in body_text and tok not in settings_text
+            for tok in ("llama.cpp", "llama-server", "vllm", "admin token")
+        )
         shot_modal = ev_dir / "ui-settings-modal.png"
         page.screenshot(path=str(shot_modal), full_page=False)
         screenshots["settings_modal"] = str(shot_modal)
         page.locator("[data-close-modal='settings-modal']").click()
 
+        # Verify localStorage stores only { settings, selectedModel } and reload resets to #welcome-view
         raw_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
-        page.reload(wait_until="networkidle", timeout=15000)
-        page.locator("#messages-view:not(.hidden)").wait_for(state="visible", timeout=5000)
-        reloaded_dom = page.locator("#messages-view").inner_text()
-        reloaded_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
-        persisted = bool(
-            raw_state
-            and reloaded_state
-            and "3x + 7 = 22" in reloaded_state
-            and "x = 5" in reloaded_state
-            and "x = 5" in reloaded_dom
+        parsed_state = json.loads(raw_state) if raw_state else {}
+        settings_obj = parsed_state.get("settings") if isinstance(parsed_state.get("settings"), dict) else {}
+        storage_minimal_ok = (
+            bool(raw_state)
+            and set(parsed_state.keys()) == {"settings", "selectedModel"}
+            and settings_obj.get("lang") == "en"
+            and "serverUrl" not in settings_obj
+            and "apiKey" not in settings_obj
         )
+
+        page.reload(wait_until="networkidle", timeout=15000)
+        page.locator("#welcome-view:not(.hidden)").wait_for(state="visible", timeout=5000)
+        reloaded_ephemeral_ok = page.locator("#messages-view.hidden").count() == 1
+
+        # Verify Vietnamese remains selectable in Settings
+        page.locator("#open-settings-btn").click()
+        page.locator("#setting-lang").select_option("vi")
+        page.locator("#save-settings-btn").click()
+        vi_welcome_text = page.locator(".hero-title").inner_text().strip()
+        vi_selectable_ok = vi_welcome_text == "Bạn muốn hỏi gì hôm nay?"
+
+        # Verify /admin console unlock, SQLite traffic persistence, and Cloudflare status
+        page.goto(f"{base_url}/admin", wait_until="networkidle", timeout=15000)
+        page.locator("#nav-admin-btn").click()
+        page.locator("#admin-auth-card").wait_for(state="visible", timeout=5000)
+        page.locator("#admin-token-input").fill(VERIFY_ADMIN_TOKEN)
+        page.locator("#admin-unlock-btn").click()
+        page.locator("#admin-dashboard:not(.hidden)").wait_for(state="visible", timeout=10000)
+        page.wait_for_function(
+            """() => {
+                const badge = document.getElementById('admin-db-backend-badge');
+                return badge && badge.textContent.trim() === 'SQLITE';
+            }""",
+            timeout=10000,
+        )
+        admin_mode_val = page.locator("#admin-inf-mode").input_value()
+        admin_db_badge = page.locator("#admin-db-backend-badge").inner_text().strip()
+        admin_cf_badge = page.locator("#admin-cf-badge").inner_text().strip()
+        recent_turns_text = page.locator("#admin-recent-turns-body").inner_text()
+        admin_token_in_session = page.evaluate("sessionStorage.getItem('vimind_admin_token')") == VERIFY_ADMIN_TOKEN
+        admin_token_not_in_local = VERIFY_ADMIN_TOKEN not in (page.evaluate("JSON.stringify(localStorage)") or "")
+        admin_console_ok = (
+            admin_mode_val == "mock"
+            and admin_db_badge == "SQLITE"
+            and admin_cf_badge.upper() == "NOT CONFIGURED"
+            and "Solve 3x + 7 = 22 step by step." in recent_turns_text
+            and admin_token_in_session
+            and admin_token_not_in_local
+        )
+        shot_admin = ev_dir / "ui-admin-console.png"
+        page.screenshot(path=str(shot_admin), full_page=False)
+        screenshots["admin_console"] = str(shot_admin)
+
         browser.close()
 
     passed = (
-        bool(welcome_text)
+        initial_lang == "en"
+        and welcome_text == "What would you like to ask today?"
+        and removed_absent
         and initial_theme == "dark"
         and toggled_theme == "light"
         and restored_theme == "dark"
-        and "x = 5" in assistant_text
+        and english_stream_ok
         and no_engine_ui
-        and persisted
+        and storage_minimal_ok
+        and reloaded_ephemeral_ok
+        and vi_selectable_ok
+        and admin_console_ok
         and len(console_errors) == 0
         and len(page_errors) == 0
     )
     record = {
         "feature": "browser-ui",
         "ok": passed,
+        "initial_lang": initial_lang,
         "welcome_text": welcome_text,
+        "removed_controls_absent": removed_absent,
         "themes": {"initial": initial_theme, "toggled": toggled_theme, "restored": restored_theme},
-        "reply_contains_solution": "x = 5" in assistant_text,
+        "english_stream_ok": english_stream_ok,
         "no_engine_ui": no_engine_ui,
-        "local_storage_persisted": persisted,
+        "storage_minimal_ok": storage_minimal_ok,
+        "reloaded_ephemeral_ok": reloaded_ephemeral_ok,
+        "vi_selectable_ok": vi_selectable_ok,
+        "admin_console_ok": admin_console_ok,
+        "admin_db_badge": admin_db_badge,
+        "admin_cf_badge": admin_cf_badge,
         "console_errors": console_errors,
         "page_errors": page_errors,
         "screenshots": screenshots,

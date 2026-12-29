@@ -1,19 +1,20 @@
 # Static SPA assets
 
-Static SPA assets serve the minimal single-page chat HTML shell, JavaScript client, stylesheet, and brand icon with zero inference engine, admin, or Pages-injected API base strings leaked on FastAPI `/`.
+Static SPA assets serve the minimal English-default user chat HTML shell (`/`), the separate admin console HTML shell (`/admin` and `/admin/`), JavaScript clients, stylesheet, and brand icon with zero inference engine, admin, Pages-injected API base, or removed-control markup leaked on `/`.
 
 ## Sub-features
 
-- `index-html` serves `GET /` as `text/html` containing `chat-input`, `send-btn`, `theme-toggle-btn`, `settings-modal`, `setting-server-url`, and `setting-server-api-key`, and omitting `llama.cpp`, `llama-server`, `vllm`, `inference-modal`, `device-status-pill`, `setting-admin-token`, and `window.VIMIND_API_BASE`.
-- `app-js` serves `GET /static/app.js` with `javascript` in `content-type`, containing `vimind_chat_state_v1`, `/api/chat/completions`, `streamAssistantReply`, and `VIMIND_API_BASE`.
-- `styles-css` serves `GET /static/styles.css` as `text/css`.
-- `brand-icon` serves `GET /assets/icon.png` as `image/png`.
+- `index-html` serves `GET /` as `text/html` containing `<html lang="en" data-theme="dark">`, `What would you like to ask today?`, `chat-input`, `send-btn`, `theme-toggle-btn`, and `settings-modal`, while omitting engine/admin/Pages tokens (`llama.cpp`, `llama-server`, `vllm`, `inference-modal`, `device-status-pill`, `setting-admin-token`, `window.VIMIND_API_BASE`, `admin-panel`, `admin-token-input`) and removed controls (`attach-btn`, `file-input`, `attachment-badge`, `mic-btn`, `chat-history-list`, `setting-server-url`, `setting-server-api-key`).
+- `admin-html` serves `GET /admin` and `GET /admin/` as `text/html` containing `admin-panel`, `admin-auth-form`, `admin-token-input`, `admin-inference-form`, `admin-traffic-card`, `admin-recent-turns-body`, and `/static/admin.js`.
+- `app-js` serves `GET /static/app.js` with `javascript` in `content-type`, containing `vimind_chat_state_v1`, `/api/chat/completions`, `streamAssistantReply`, `VIMIND_API_BASE`, and `session_id`, and omitting `/api/settings/inference`, `setting-server-url`, and `setting-server-api-key`.
+- `admin-js` serves `GET /static/admin.js` with `javascript` in `content-type`, containing `/api/admin/inference`, `/api/admin/traffic`, and `vimind_admin_token`.
+- `styles-css` and `brand-icon` serve `/static/styles.css` (`text/css`) and `/assets/icon.png` (`image/png`).
 - `missing-assets-404` returns HTTP `404` for `/static/does-not-exist.js` and `/assets/missing.png`.
 
 ## How to get to it (user POV)
 
-- Open `http://127.0.0.1:18080/` in a web browser.
-- For split-origin Cloudflare Pages hosting, run `web/build_pages.sh` to generate `web/dist/` with `<script>window.VIMIND_API_BASE = "...";</script>` injected before `/static/app.js` in `web/dist/index.html`.
+- Open `http://127.0.0.1:18080/` for the user chat SPA or `http://127.0.0.1:18080/admin` for the admin console.
+- For split-origin Cloudflare Pages hosting, run `web/build_pages.sh` to generate `web/dist/index.html`, `web/dist/admin.html`, and `web/dist/admin/index.html` with `<script>window.VIMIND_API_BASE = "...";</script>` injected before `/static/app.js`.
 
 ## Driving it with verify_vimind.py
 

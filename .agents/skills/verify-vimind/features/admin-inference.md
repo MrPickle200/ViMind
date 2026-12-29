@@ -1,31 +1,33 @@
 # Admin inference configuration
 
-Admin inference configuration lets an authenticated admin inspect, test, and update the server-owned `llama.cpp` (`llama-server`) endpoint URL and API key at runtime over HTTP while blocking unauthenticated callers and SSRF targets.
+Admin inference configuration and traffic reporting let an authenticated admin inspect, test, and update the server-owned `llama.cpp` (`llama-server`) endpoint URL and API key at runtime and view storage/Cloudflare traffic summaries while blocking unauthenticated callers, removed public settings routes, and SSRF targets.
 
 ## Sub-features
 
-- `admin-auth-required` returns HTTP `401` without a Bearer token, HTTP `403` with a wrong token, and HTTP `503` when `VIMIND_ADMIN_TOKEN` is unset (unless `VIMIND_ALLOW_LOCAL_ADMIN=1`) across `GET /api/admin/inference`, `PUT /api/admin/inference`, and `POST /api/admin/inference/test`.
+- `admin-auth-required` returns HTTP `401` without a Bearer token, HTTP `403` with a wrong token, and HTTP `503` when `VIMIND_ADMIN_TOKEN` is unset (unless `VIMIND_ALLOW_LOCAL_ADMIN=1`) across `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, and `GET /api/admin/traffic`.
+- `removed-settings-endpoint` returns HTTP `404` or `405` for the removed `PUT /api/settings/inference` route.
 - `admin-key-masked` returns `has_api_key` without echoing raw `api_key`, preserves an existing key when omitted (`null`), and clears it when passed as `""`.
+- `admin-config-log` appends a masked `source=admin_ui` entry to `web/inference-config.log` on `PUT /api/admin/inference` (e.g., `****3456` for `verify-secret-123456`).
 - `ssrf-validation-blocked` rejects `169.254.169.254`, `metadata.google.internal`, embedded URL credentials, empty `base_url` with `mode: "llama"`, and `http://`/loopback targets (when `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`) with HTTP `400` on both `PUT /api/admin/inference` and `POST /api/admin/inference/test`.
-- `settings-inference-endpoint` gates `PUT /api/settings/inference` behind `_require_admin` unless `VIMIND_ALLOW_UI_CONFIG=1`, validates `server_url` with SSRF checks, and appends a masked entry (`source=settings_ui`) to `web/inference-config.log`.
+- `admin-traffic-api` returns `ok: true`, `storage` (`backend: "sqlite"` when `SUPABASE_*` are blank, `total_sessions`, `total_messages`, `turns_last_24h`, `by_backend`, `daily`, `recent_turns`), and `cloudflare` (`configured: false` when `CLOUDFLARE_*` are blank) from `GET /api/admin/traffic?days=7`.
 
 ## How to get to it (user POV)
 
-- Call `GET /api/admin/inference`, `PUT /api/admin/inference`, or `POST /api/admin/inference/test` with `Authorization: Bearer <VIMIND_ADMIN_TOKEN>`. (The SPA no longer exposes an admin token input or test-URL button.)
-- From the SPA `#settings-modal`, saving a non-empty `Inference Server URL` or `Inference Server API Key` sends `PUT /api/settings/inference` without an `Authorization` header (succeeds without admin auth only when `VIMIND_ALLOW_UI_CONFIG=1`).
+- Open `/admin`, click `Admin Console`, enter `VIMIND_ADMIN_TOKEN`, and use the Inference Server and User Traffic cards.
+- Call `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, or `GET /api/admin/traffic?days=7` directly with `Authorization: Bearer <VIMIND_ADMIN_TOKEN>`.
 
 ## Driving it with verify_vimind.py
 
 Preconditions:
 
-- Isolated server launched via `verify_vimind.py launch --run-id "$RUN_ID" --port 18080` (sets `VIMIND_ADMIN_TOKEN`, `VIMIND_ALLOW_LOCAL_ADMIN=0`, `VIMIND_ALLOW_UI_CONFIG=0`, and `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`).
+- Isolated server launched via `verify_vimind.py launch --run-id "$RUN_ID" --port 18080` (sets `VIMIND_ADMIN_TOKEN`, `VIMIND_ALLOW_LOCAL_ADMIN=0`, `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`, and blanks `SUPABASE_*`/`CLOUDFLARE_*`).
 - `verify_vimind.py doctor --run-id "$RUN_ID"` exits `0`.
 
-- **Run admin & SSRF suite.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature admin-inference`. Exit code `0` and `admin-inference.json` confirm `401`/`403` auth checks, `key_lifecycle_ok: true` (mask, preserve, clear), `settings_unauth_status: 401`, and `400` for `empty_llama_status`, `ssrf_metadata_status`, `ssrf_loopback_status`, `ssrf_probe_status`, `ssrf_creds_status`, and `ssrf_gce_status`.
+- **Run admin & traffic suite.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature admin-inference`. Exit code `0` and `admin-inference.json` confirm `401`/`403` auth checks across inference and traffic routes, `removed_settings_inference_status` (`404`/`405`), `key_lifecycle_ok: true`, `admin_log_ok: true`, `traffic_ok: true` (`sqlite`, `cloudflare.configured: false`), and `400` for empty `llama` URL and all SSRF probes.
 
 ## Gotchas
 
-- In local development against a local `llama-server` on `http://127.0.0.1:8000/v1`, set `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=1` (and `VIMIND_ALLOW_UI_CONFIG=1` if saving from `#settings-modal`). Keep both `0` in production.
-- `/api/admin/*` updates are in-memory only and do not write `.env` or `web/inference-config.log`; only `PUT /api/settings/inference` and `POST /api/chat/completions` (with non-empty `server_url`) append masked log entries.
-- `.env` is loaded once at server startup via `os.environ.setdefault` (never overrides process env).
+- `launch` sets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ZONE_ID` to `""` (not `pop`) so `_load_dotenv()`'s `os.environ.setdefault` cannot inject live `.env` credentials during tests.
+- In local development against a local `llama-server` on `http://127.0.0.1:8000/v1`, set `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=1`. Keep it `0` in production.
+- `PUT /api/admin/inference` updates `ACTIVE_CONFIG` in memory (does not write `.env`) and appends a masked `source=admin_ui` line to the gitignored `web/inference-config.log`.
 - `validate_inference_url` checks DNS at validation time only (no IP pinning in `probe_llama_server` or `AsyncOpenAI`).

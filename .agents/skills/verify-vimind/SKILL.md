@@ -1,17 +1,17 @@
 ---
 name: verify-vimind
-description: "Drive and verify the ViMind FastAPI web chat gateway and static SPA (health, models, SSE mock/fallback streaming, sampling validation, admin & settings inference config, SSRF guards, static assets, Playwright browser UI). Use when changing web/server.py, web/llama_client.py, web/build_pages.sh, or web/static/* and proving behavior on the running app."
+description: "Drive and verify the ViMind FastAPI web chat gateway and static SPA (health, models, bilingual SSE mock streaming, sampling validation, admin inference & traffic API, SSRF guards, static assets, Playwright browser UI including /admin). Use when changing web/server.py, web/store.py, web/traffic.py, web/llama_client.py, web/build_pages.sh, or web/static/* and proving behavior on the running app."
 ---
 
 # Verify ViMind
 
 This skill drives the real `web/server.py` FastAPI server on an isolated loopback port and captures durable HTTP/SSE proof artifacts. Read `features/README.md` before driving a feature.
 
-> **Browser ready:** Playwright (`1.66.1`) and headless Chromium (`v1260`) are installed in `/home/daoviet/venvs/vimind` and verified working. Use `--feature browser-ui` (or `--feature all`) for live DOM interaction, theme toggle, SSE rendering, `localStorage` persistence, and screenshots.
+> **Browser ready:** Playwright and headless Chromium are installed in `/home/daoviet/venvs/vimind`. Use `--feature browser-ui` (or `--feature all`) for live DOM interaction, English default + Vietnamese toggle, theme toggle, SSE rendering, ephemeral reload behavior, `/admin` console unlock + SQLite traffic view, and screenshots.
 
 ## Helpers
 
-The executable helper lives at `.agents/skills/verify-vimind/scripts/verify_vimind.py` (requires `/home/daoviet/venvs/vimind/bin/python3` or any Python 3.12+ env with `fastapi`, `uvicorn`, and `httpx` installed).
+The executable helper lives at `.agents/skills/verify-vimind/scripts/verify_vimind.py` (requires `/home/daoviet/venvs/vimind/bin/python3` or any Python 3.12+ env with `fastapi`, `uvicorn`, `httpx`, `openai`, and `playwright` installed).
 
 ```bash
 export PYTHON=/home/daoviet/venvs/vimind/bin/python3
@@ -37,7 +37,9 @@ Start an isolated instance of `web/server.py` bound to `127.0.0.1` on a dedicate
   --port 18080
 ```
 
-Launch waits until `GET /api/health` returns HTTP `200` with `ok: true` and `app: "ViMind"` (usable, not just TCP-listening). Runtime state (PID, port, log path, launch timestamp) is written to `/tmp/vimind-verify-<run-id>/state.json`, and server logs go to `/tmp/vimind-verify-<run-id>/server.log`.
+Launch sets `VIMIND_BACKEND=mock`, `VIMIND_ADMIN_TOKEN`, `VIMIND_ALLOW_LOCAL_ADMIN=0`, `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`, and sets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ZONE_ID` to `""` so `_load_dotenv()` (`os.environ.setdefault`) cannot pull live credentials from `.env`. Test runs therefore persist to local SQLite (`web/data/chat.db`) instead of production Supabase, and report Cloudflare Analytics as `configured: false`.
+
+Launch waits until `GET /api/health` returns HTTP `200` with `ok: true` and `app: "ViMind"`. Runtime state (PID, port, log path, launch timestamp) is written to `/tmp/vimind-verify-<run-id>/state.json`, and server logs go to `/tmp/vimind-verify-<run-id>/server.log`.
 
 To isolate multiple runs, give each run a distinct `--run-id` and `--port`.
 
@@ -60,7 +62,7 @@ Exit code `0` means the instance is worth driving. Non-zero prints the exact fai
 
 ## Drive
 
-Run all mapped HTTP/SSE features or a single feature:
+Run all mapped HTTP/SSE/browser features or a single feature:
 
 ```bash
 /home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive \
@@ -70,10 +72,10 @@ Run all mapped HTTP/SSE features or a single feature:
 
 Valid `--feature` values:
 - `health-and-models`: `GET /api/health` full schema (`ok`, `app`, `version`, `mode`, `inference_online`, `model`), no leakage of `base_url`/`api_key`/`launch_command`, CORS allowed (`https://vimind.tech`) and untrusted origin blocked, `GET /api/models` catalog, and `POST /api/models` → `405`.
-- `mock-chat-sse`: `POST /api/chat/completions` streaming SSE `delta` chunks, final `meta` event (`backend: "mock"`), and terminal `[DONE]` marker; ignores spoofed `mode`/`base_url`, rejects out-of-range sampling bounds (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`) with HTTP `422`, and blocks SSRF `server_url` with HTTP `400`.
-- `admin-inference`: verifies `/api/admin/inference` (and `PUT /api/admin/inference`, `POST /api/admin/inference/test`, `PUT /api/settings/inference`) auth (`401`/`403`), non-empty `api_key` masking/preservation/clearing (`has_api_key`), empty `llama` URL `400`, and SSRF rejections (`169.254.169.254`, loopback in production mode, embedded credentials, `metadata.google.internal`).
-- `static-assets`: `GET /`, `/static/app.js`, `/static/styles.css`, `/assets/icon.png` return HTTP `200` with expected content types, required SPA markers (including `setting-server-url` and `setting-server-api-key`), zero leaked engine/admin/Pages-injection tokens on `/`, and `404` on missing static/asset paths.
-- `browser-ui`: launches headless Chromium via Playwright, verifies `#welcome-view`, Light/Dark theme toggle, real SSE mock streaming until `.typing-cursor` disappears, `#settings-modal` with zero engine/admin text, `localStorage` and reloaded `#messages-view` DOM persistence, zero console/page errors, and captures 4 PNG screenshots.
+- `mock-chat-sse`: `POST /api/chat/completions` streaming SSE `delta` chunks, `session_id` echoed in `meta` (`backend: "mock"`), and terminal `[DONE]`; verifies English reply for English prompt and Vietnamese reply for Vietnamese prompt; ignores spoofed `mode`/`base_url`/`server_url`/`api_key`; rejects out-of-range sampling bounds (`temperature`, `top_p`, `top_k`, `repetition_penalty`, `max_tokens`) with HTTP `422`.
+- `admin-inference`: verifies Bearer auth (`401`/`403`) across `GET/PUT /api/admin/inference`, `POST /api/admin/inference/test`, and `GET /api/admin/traffic?days=7`; asserts removed `PUT /api/settings/inference` returns `404`/`405`; verifies non-empty `api_key` masking/preservation/clearing (`has_api_key`) and masked `source=admin_ui` entry in `web/inference-config.log`; verifies `traffic` returns `storage.backend: "sqlite"` and `cloudflare.configured: false`; verifies empty `llama` URL and SSRF rejections (`400`).
+- `static-assets`: `GET /`, `/admin`, `/admin/`, `/static/app.js`, `/static/admin.js`, `/static/styles.css`, `/assets/icon.png` return HTTP `200` with expected content types and markers (including `<html lang="en" data-theme="dark">`, English welcome copy, and `session_id`), zero leaked engine/admin/removed-control markers on `/` (`attach-btn`, `file-input`, `attachment-badge`, `mic-btn`, `chat-history-list`, `setting-server-url`, `setting-server-api-key`, `admin-panel`, `admin-token-input`), zero references to `/api/settings/inference` in `app.js`, and `404` on missing static/asset paths.
+- `browser-ui`: launches headless Chromium via Playwright, verifies `<html lang="en" data-theme="dark">`, English `#welcome-view`, absence of removed controls, Light/Dark theme toggle, real SSE English mock streaming until `.typing-cursor` disappears, `#settings-modal` with zero engine/admin text, minimal `localStorage.vimind_chat_state_v1` (`{ settings, selectedModel }` only), ephemeral reload back to `#welcome-view`, Vietnamese language switching in Settings, `/admin` console unlock (`sessionStorage` only) showing `SQLITE` backend and the streamed prompt in `#admin-recent-turns-body`, zero console/page errors, and captures 5 PNG screenshots.
 - `all`: runs all five suites above and writes a combined `summary.json`.
 
 You can also inspect any endpoint directly with `curl` against `http://127.0.0.1:18080`:
@@ -82,20 +84,20 @@ You can also inspect any endpoint directly with `curl` against `http://127.0.0.1
 curl -sS http://127.0.0.1:18080/api/health
 curl -N -sS -X POST http://127.0.0.1:18080/api/chat/completions \
   -H "Content-Type: application/json" \
-  -d '{"messages":[{"role":"user","content":"Giải phương trình 3x + 7 = 22"}],"model":"vimind-176m"}'
+  -d '{"messages":[{"role":"user","content":"Solve 3x + 7 = 22 step by step."}],"model":"vimind-176m","session_id":"demo-1"}'
 ```
 
 ## Evidence
 
 Every `drive` run writes durable artifacts under `/tmp/vimind-verify-evidence/<run-id>/` (outside the scratch dir deleted by cleanup):
-- `summary.json`: pass/fail per sub-feature with HTTP status codes and timestamps.
-- `<feature>.json` or `<feature>.sse.txt`: exact request payloads, response headers, status codes, raw SSE frames, and parsed assertions.
+- `summary.json`: pass/fail per sub-feature with timestamps.
+- `<feature>.json` and `mock-chat-sse.sse.txt`: exact status codes, parsed assertions, raw SSE frames, and screenshot paths.
 
 Proof standards:
 - Exercise the real HTTP/SSE server path, not direct Python imports of `build_mock_reply`.
-- Record the full SSE sequence (at least one `delta`, one `meta`, and literal `[DONE]`), not only HTTP `200`.
-- Verify negative paths (invalid sampling parameters return HTTP `422`; SSRF `server_url` returns HTTP `400`; unreachable `llama-server` before the first `delta` falls back to mock with `meta.backend: "fallback"` + `fallback_reason` + `[DONE]`, while post-delta errors emit SSE `type: "error"` + `[DONE]`).
-- For UI-only changes (theme, layout, markdown rendering, `localStorage` persistence), explicitly report browser verification as unverified unless run in a real browser / Playwright.
+- Record the full SSE sequence (at least one `delta`, one `meta` with `session_id`, and literal `[DONE]`), not only HTTP `200`.
+- Verify negative paths (invalid sampling parameters return HTTP `422`; unauthenticated/wrong-token `/api/admin/*` return `401`/`403`; removed `PUT /api/settings/inference` returns `404`/`405`; SSRF admin URLs return `400`).
+- Remember that local SQLite verification writes rows to `web/data/chat.db` and admin config updates append masked lines to `web/inference-config.log`. Remove or ignore those local gitignored test artifacts if you need a clean local state afterwards.
 
 ## Cleanup
 
@@ -110,4 +112,4 @@ Cleanup sends `SIGTERM` (then `SIGKILL` after 5s if needed) **only** to the exac
 
 ## Maintenance
 
-When routes, static assets, or user flows change, run `/maintain-verification-skill` to bring this file and `features/` back in line with the app.
+When routes, static assets, or user flows change, update this file, `features/`, and `scripts/verify_vimind.py` together to match the live app contract.
