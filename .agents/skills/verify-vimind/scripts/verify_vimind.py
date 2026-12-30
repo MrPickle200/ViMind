@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -68,7 +71,11 @@ def cmd_launch(args: argparse.Namespace) -> int:
     log_path = sdir / "server.log"
 
     env = os.environ.copy()
-    env.pop("VIMIND_CORS_ORIGINS", None)
+    env["VIMIND_CORS_ORIGINS"] = "https://vimind.tech"
+    env["VIMIND_INFERENCE_MODEL"] = "vimind-176m"
+    env["VIMIND_INFERENCE_URL"] = ""
+    env["VIMIND_INFERENCE_API_KEY"] = ""
+    env["VIMIND_MANAGER_TOKEN"] = ""
     # Set to empty string (not pop) so _load_dotenv's setdefault() won't pull live creds from .env.
     env["SUPABASE_URL"] = ""
     env["SUPABASE_SERVICE_ROLE_KEY"] = ""
@@ -81,10 +88,18 @@ def cmd_launch(args: argparse.Namespace) -> int:
     env["VIMIND_ALLOW_LOCAL_ADMIN"] = "0"
     env["VIMIND_ALLOW_PRIVATE_INFERENCE_URL"] = "0"
 
+    # Use a fresh store and config log. Never copy the checkout’s .env or chat history.
+    web = sdir / "web"
+    web.mkdir(exist_ok=True)
+    for source in (REPO_ROOT / "web").glob("*.py"):
+        shutil.copy2(source, web)
+    for folder in ("static", "assets"):
+        shutil.copytree(REPO_ROOT / "web" / folder, web / folder, dirs_exist_ok=True)
+    env["PYTHONPATH"] = str(sdir)
     log_fh = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
-        [sys.executable, str(REPO_ROOT / "web" / "server.py")],
-        cwd=str(REPO_ROOT),
+        [sys.executable, str(web / "server.py")],
+        cwd=str(sdir),
         env=env,
         stdout=log_fh,
         stderr=subprocess.STDOUT,
@@ -240,8 +255,7 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and cors_ok
         and cors_untrusted_blocked
         and m.status_code == 200
-        and "vimind-176m" in model_ids
-        and len(model_ids) >= 2
+        and {"vimind-176m", "vimind-176m-pretrain"}.issubset(model_ids)
         and models_post_405
     )
     record = {
@@ -319,6 +333,33 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and "x = 5" in vi_reply
     )
 
+    invalid_messages = {
+        "empty": [],
+        "blank": [{"role": "user", "content": "  "}],
+        "too_long": [{"role": "user", "content": "x" * 4001}],
+        "too_many": req_body["messages"] * 41,
+        "no_user": [{"role": "assistant", "content": "hello"}],
+    }
+    message_status = {
+        label: httpx.post(f"{base_url}/api/chat/completions", json={"messages": messages}, timeout=5).status_code
+        for label, messages in invalid_messages.items()
+    }
+    boundary_status, _, boundary_sse = _stream_sse_post(base_url, {
+        "messages": req_body["messages"] * 39 + [{"role": "user", "content": "x" * 4000}],
+        "max_tokens": 2048,
+    })
+    boundary_events, _ = _parse_sse(boundary_sse)
+    boundary_ok = (
+        boundary_status == 200
+        and boundary_sse.rstrip().endswith("data: [DONE]")
+        and any(event.get("type") == "delta" for event in boundary_events)
+        and boundary_events[-1].get("type") == "meta"
+        and boundary_events[-1].get("backend") == "mock"
+        and bool(boundary_events[-1].get("session_id"))
+    )
+    (ev_dir / "mock-chat-sse.vi.txt").write_text(vi_raw_sse, encoding="utf-8")
+    (ev_dir / "mock-chat-sse.boundary.txt").write_text(boundary_sse, encoding="utf-8")
+
     bad_req = {**req_body, "temperature": 9.9}
     bad_resp = httpx.post(f"{base_url}/api/chat/completions", json=bad_req, timeout=5.0)
     sampling_422 = {
@@ -345,6 +386,11 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         ).status_code == 422,
     }
 
+    above_max = httpx.post(
+        f"{base_url}/api/chat/completions",
+        json={"messages": req_body["messages"], "max_tokens": 2049},
+        timeout=5.0,
+    )
     client_override_ignored = bool(metas and metas[0].get("backend") == "mock")
     passed = (
         status == 200
@@ -357,6 +403,11 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and english_reply_ok
         and vietnamese_reply_ok
         and all(sampling_422.values())
+        and all(code == 422 for code in message_status.values())
+        and boundary_ok
+        and above_max.status_code == 422
+        and raw_sse.rstrip().endswith("data: [DONE]")
+        and vi_raw_sse.rstrip().endswith("data: [DONE]")
     )
     record = {
         "feature": "mock-chat-sse",
@@ -373,12 +424,16 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "vietnamese_reply_ok": vietnamese_reply_ok,
         "invalid_temperature_status": bad_resp.status_code,
         "sampling_bounds_422": sampling_422,
+        "invalid_message_status": message_status,
+        "boundary_status": boundary_status,
+        "boundary_ok": boundary_ok,
+        "above_max_tokens_status": above_max.status_code,
     }
     _write_json(ev_dir / "mock-chat-sse.json", record)
     return record
 
 
-def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
+def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, Any]:
     unauth = httpx.get(f"{base_url}/api/admin/inference", timeout=5.0)
     wrong = httpx.get(
         f"{base_url}/api/admin/inference",
@@ -392,6 +447,14 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         timeout=5.0,
     )
     auth_hdr = {"Authorization": f"Bearer {VERIFY_ADMIN_TOKEN}"}
+    wrong_hdr = {"Authorization": "Bearer wrong-token"}
+    inference = f"{base_url}/api/admin/inference"
+    put_wrong = httpx.put(inference, headers=wrong_hdr, json={"mode": "mock"})
+    probe_wrong = httpx.post(f"{inference}/test", headers=wrong_hdr, json={})
+    start_status = {
+        label: httpx.post(f"{inference}/start", headers=headers).status_code
+        for label, headers in (("missing", {}), ("wrong", wrong_hdr), ("no_manager", auth_hdr))
+    }
     authed_get = httpx.get(f"{base_url}/api/admin/inference", headers=auth_hdr, timeout=5.0)
     ssrf_metadata = httpx.put(
         f"{base_url}/api/admin/inference",
@@ -438,7 +501,7 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
     removed_settings_resp = httpx.put(f"{base_url}/api/settings/inference", json={"server_url": ""}, timeout=5.0)
     removed_settings_ok = removed_settings_resp.status_code in (404, 405)
 
-    config_log_path = REPO_ROOT / "web" / "inference-config.log"
+    config_log_path = web / "inference-config.log"
     log_offset = config_log_path.stat().st_size if config_log_path.exists() else 0
 
     # Verify non-empty key masking, preservation when omitted, and clearing with ""
@@ -505,6 +568,8 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and traffic_wrong.status_code == 403
         and put_unauth.status_code == 401
         and probe_unauth.status_code == 401
+        and put_wrong.status_code == probe_wrong.status_code == 403
+        and start_status == {"missing": 401, "wrong": 403, "no_manager": 503}
         and removed_settings_ok
         and authed_get.status_code == 200
         and masks_key
@@ -527,6 +592,9 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "traffic_wrong_status": traffic_wrong.status_code,
         "put_unauth_status": put_unauth.status_code,
         "probe_unauth_status": probe_unauth.status_code,
+        "put_wrong_status": put_wrong.status_code,
+        "probe_wrong_status": probe_wrong.status_code,
+        "start_status": start_status,
         "removed_settings_inference_status": removed_settings_resp.status_code,
         "authed_get_status": authed_get.status_code,
         "masks_api_key": masks_key,
@@ -544,6 +612,35 @@ def _drive_admin_inference(base_url: str, ev_dir: Path) -> dict[str, Any]:
     }
     _write_json(ev_dir / "admin-inference.json", record)
     return record
+
+
+def _pages_build() -> dict[str, bool]:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for folder in ("static", "assets"):
+            shutil.copytree(REPO_ROOT / "web" / folder, root / folder)
+        script = shutil.copy2(REPO_ROOT / "web/build_pages.sh", root)
+        api = "https://api.example.invalid"
+        subprocess.run(["bash", script], check=True, stdout=subprocess.PIPE,
+                       env={**os.environ, "VIMIND_API_BASE": api})
+        dist = root / "dist"
+        headers = (dist / "_headers").read_text()
+        checks = {}
+        for path in ("index.html", "admin.html", "admin/index.html"):
+            html = (dist / path).read_text()
+            injection = html.find(f'window.VIMIND_API_BASE = "{api}"')
+            checks[path] = 0 <= injection < html.find("/static/app.js")
+            assets = ["app.js", "styles.css"]
+            if path.startswith("admin"):
+                assets.append("admin.js")
+            for asset in assets:
+                digest = hashlib.sha256((dist / "static" / asset).read_bytes()).hexdigest()[:10]
+                checks[path] &= f"/static/{asset}?v={digest}" in html
+        checks["headers"] = all(
+            f"\n{route}\n  Cache-Control: no-cache" in "\n" + headers
+            for route in ("/", "/index.html", "/admin", "/admin/", "/admin.html", "/admin/index.html")
+        )
+        return checks
 
 
 def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
@@ -566,21 +663,26 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
                 "admin-auth-form",
                 "admin-token-input",
                 "admin-inference-form",
+                "admin-inf-start-btn",
                 "admin-traffic-card",
                 "admin-recent-turns-body",
                 "/static/admin.js",
             ],
         ),
-        "/admin/": ("text/html", ["admin-panel", "/static/admin.js"]),
         "/static/app.js": (
             "javascript",
             ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE", "session_id"],
         ),
-        "/static/admin.js": ("javascript", ["/api/admin/inference", "/api/admin/traffic", "vimind_admin_token"]),
+        "/static/admin.js": (
+            "javascript",
+            ["/api/admin/inference/start", "/api/admin/traffic", "vimind_admin_token"],
+        ),
         "/static/styles.css": ("text/css", []),
         "/assets/icon.png": ("image/png", []),
     }
+    targets["/admin/"] = targets["/admin"]
     forbidden_on_index = [
+        "admin-inf-start-btn",
         "llama.cpp",
         "llama-server",
         "vllm",
@@ -628,12 +730,14 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         }
     missing_js_404 = httpx.get(f"{base_url}/static/does-not-exist.js", timeout=5.0).status_code == 404
     missing_asset_404 = httpx.get(f"{base_url}/assets/missing.png", timeout=5.0).status_code == 404
-    if not (missing_js_404 and missing_asset_404):
+    pages = _pages_build()
+    if not (missing_js_404 and missing_asset_404 and all(pages.values())):
         all_ok = False
     record = {
         "feature": "static-assets",
         "ok": all_ok,
         "assets": results,
+        "pages": pages,
         "missing_js_404": missing_js_404,
         "missing_asset_404": missing_asset_404,
     }
@@ -684,6 +788,19 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.locator("#theme-toggle-btn").click()
         restored_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
 
+        composer = page.locator("#chat-input")
+        counter = page.locator("#char-counter")
+        counter_ok = True
+        for length, style in ((3199, "hidden"), (3200, ""), (3600, "near-limit"), (4001, "at-limit")):
+            composer.fill("x" * length)
+            actual = min(length, 4000)
+            counter_ok &= len(composer.input_value()) == actual
+            counter_ok &= counter.is_visible() == (actual >= 3200)
+            if actual >= 3200:
+                counter_ok &= counter.inner_text() == f"{actual:,}/4,000"
+            if style:
+                counter_ok &= style in counter.get_attribute("class").split()
+        token_cap_ok = page.locator("#setting-max-tokens").get_attribute("max") == "768"
         prompt = "Solve 3x + 7 = 22 step by step."
         page.locator("#chat-input").fill(prompt)
         page.locator("#send-btn").click()
@@ -766,6 +883,23 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
             and admin_token_in_session
             and admin_token_not_in_local
         )
+        start_button = page.locator("#admin-inf-start-btn")
+        start_requests = []
+
+        def intercept_start(route):
+            request = route.request
+            start_requests.append({
+                "method": request.method,
+                "authenticated": request.headers.get("authorization") == f"Bearer {VERIFY_ADMIN_TOKEN}",
+                "disabled": start_button.is_disabled(),
+            })
+            route.fulfill(status=202, json={"status": "starting"})
+
+        page.route("**/api/admin/inference/start", intercept_start)
+        start_button.click()
+        page.locator("#admin-inf-result").filter(has_text="Colab is starting").wait_for(timeout=5000)
+        start_ok = start_requests == [{"method": "POST", "authenticated": True, "disabled": True}]
+        start_ok &= start_button.is_enabled()
         shot_admin = ev_dir / "ui-admin-console.png"
         page.screenshot(path=str(shot_admin), full_page=False)
         screenshots["admin_console"] = str(shot_admin)
@@ -784,6 +918,9 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and storage_minimal_ok
         and reloaded_ephemeral_ok
         and vi_selectable_ok
+        and counter_ok
+        and token_cap_ok
+        and start_ok
         and admin_console_ok
         and len(console_errors) == 0
         and len(page_errors) == 0
@@ -801,6 +938,10 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "reloaded_ephemeral_ok": reloaded_ephemeral_ok,
         "vi_selectable_ok": vi_selectable_ok,
         "admin_console_ok": admin_console_ok,
+        "counter_ok": counter_ok,
+        "token_cap_ok": token_cap_ok,
+        "mocked_start_requests": start_requests,
+        "start_ok": start_ok,
         "admin_db_badge": admin_db_badge,
         "admin_cf_badge": admin_cf_badge,
         "console_errors": console_errors,
@@ -827,7 +968,12 @@ def cmd_drive(args: argparse.Namespace) -> int:
     ev_dir.mkdir(parents=True, exist_ok=True)
 
     selected = list(FEATURES.keys()) if args.feature == "all" else [args.feature]
-    outcomes = [FEATURES[name](base_url, ev_dir) for name in selected]
+    if not (_state_dir(args.run_id) / "web" / "server.py").is_file():
+        raise SystemExit("Relaunch with this harness before driving the admin start endpoint.")
+    outcomes = []
+    for name in selected:
+        kwargs = {"web": _state_dir(args.run_id) / "web"} if name == "admin-inference" else {}
+        outcomes.append(FEATURES[name](base_url, ev_dir, **kwargs))
     all_ok = all(item["ok"] for item in outcomes)
 
     summary = {

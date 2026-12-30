@@ -1,20 +1,22 @@
 # Admin inference configuration
 
-Admin inference configuration and traffic reporting let an authenticated admin inspect, test, and update the server-owned `llama.cpp` (`llama-server`) endpoint URL and API key at runtime and view storage/Cloudflare traffic summaries while blocking unauthenticated callers, removed public settings routes, and SSRF targets.
+Admin inference configuration and traffic reporting let an authenticated admin inspect, test, start Colab, and update the server-owned `llama.cpp` (`llama-server`) endpoint URL and API key at runtime and view storage/Cloudflare traffic summaries while blocking unauthenticated callers, removed public settings routes, and SSRF targets.
 
 ## Sub-features
 
-- `admin-auth-required` returns HTTP `401` without a Bearer token, HTTP `403` with a wrong token, and HTTP `503` when `VIMIND_ADMIN_TOKEN` is unset (unless `VIMIND_ALLOW_LOCAL_ADMIN=1`) across `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, and `GET /api/admin/traffic`.
+- `admin-auth-required` returns HTTP `401` without a Bearer token, HTTP `403` with a wrong token, and HTTP `503` when `VIMIND_ADMIN_TOKEN` is unset (unless `VIMIND_ALLOW_LOCAL_ADMIN=1`) across `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, `POST /api/admin/inference/start` and `GET /api/admin/traffic`.
+- `admin-start` sends a server-authenticated request to `/start?rotate=true`. On conflict the gateway reads the existing session status. A start acknowledgement does not prove readiness.
 - `removed-settings-endpoint` returns HTTP `404` or `405` for the removed `PUT /api/settings/inference` route.
 - `admin-key-masked` returns `has_api_key` without echoing raw `api_key`, preserves an existing key when omitted (`null`), and clears it when passed as `""`.
 - `admin-config-log` appends a masked `source=admin_ui` entry to `web/inference-config.log` on `PUT /api/admin/inference` (e.g., `****3456` for `verify-secret-123456`).
-- `ssrf-validation-blocked` rejects `169.254.169.254`, `metadata.google.internal`, embedded URL credentials, empty `base_url` with `mode: "llama"`, and `http://`/loopback targets (when `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`) with HTTP `400` on both `PUT /api/admin/inference` and `POST /api/admin/inference/test`.
+- `ssrf-validation-blocked` rejects `169.254.169.254`, `metadata.google.internal`, embedded URL credentials, and `http://`/loopback targets (when `VIMIND_ALLOW_PRIVATE_INFERENCE_URL=0`) with HTTP `400` on configuration and probe routes. An empty URL fails a llama configuration update. A probe with an empty URL uses the current URL.
 - `admin-traffic-api` returns `ok: true`, `storage` (`backend: "sqlite"` when `SUPABASE_*` are blank, `total_sessions`, `total_messages`, `turns_last_24h`, `by_backend`, `daily`, `recent_turns`), and `cloudflare` (`configured: false` when `CLOUDFLARE_*` are blank) from `GET /api/admin/traffic?days=7`.
 
 ## How to get to it (user POV)
 
 - Open `/admin`, click `Admin Console`, enter `VIMIND_ADMIN_TOKEN`, and use the Inference Server and User Traffic cards.
-- Call `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, or `GET /api/admin/traffic?days=7` directly with `Authorization: Bearer <VIMIND_ADMIN_TOKEN>`.
+- Click **Start Server** to request a rotating Colab session, then **Test Connection** to check availability. A real launch requires a configured manager and `VIMIND_MANAGER_TOKEN` on the API server.
+- Call `GET /api/admin/inference`, `PUT /api/admin/inference`, `POST /api/admin/inference/test`, `POST /api/admin/inference/start`, or `GET /api/admin/traffic?days=7` directly with `Authorization: Bearer <VIMIND_ADMIN_TOKEN>`.
 
 ## Driving it with verify_vimind.py
 
@@ -24,6 +26,8 @@ Preconditions:
 - `verify_vimind.py doctor --run-id "$RUN_ID"` exits `0`.
 
 - **Run admin & traffic suite.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature admin-inference`. Exit code `0` and `admin-inference.json` confirm `401`/`403` auth checks across inference and traffic routes, `removed_settings_inference_status` (`404`/`405`), `key_lifecycle_ok: true`, `admin_log_ok: true`, `traffic_ok: true` (`sqlite`, `cloudflare.configured: false`), and `400` for empty `llama` URL and all SSRF probes.
+
+- Check `start_status` for missing admin credentials (401), wrong credentials (403) and an authorized request without manager credentials (503). The harness deliberately blanks the manager token. To exercise the success and conflict paths with a mock manager, run `python -m unittest web.test_admin_start` from the repository root.
 
 ## Gotchas
 

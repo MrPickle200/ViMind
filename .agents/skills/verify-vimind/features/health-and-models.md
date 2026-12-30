@@ -7,7 +7,7 @@ Health and models report whether the ViMind gateway is ready, avoid leaking conn
 - `health-ready` returns HTTP `200` with `ok: true`, `app: "ViMind"`, `version: "v1.0"`, `mode`, `inference_online`, and `model`.
 - `health-no-leak` omits `base_url`, `api_key`, and `launch_command` from `/api/health`.
 - `health-cors` returns `Access-Control-Allow-Origin: https://vimind.tech` for allowed origins and omits that header for untrusted origins (e.g., `https://evil.example`).
-- `models-catalog` returns at least 2 user-facing models including `vimind-176m` (`GET` only; `POST /api/models` returns `405`).
+- `models-catalog` returns both `vimind-176m` and `vimind-176m-pretrain` (`GET` only; `POST /api/models` returns `405`).
 
 ## How to get to it (user POV)
 
@@ -25,6 +25,6 @@ Preconditions:
 
 ## Gotchas
 
-- `launch` forces `VIMIND_BACKEND=mock` and clears `VIMIND_CORS_ORIGINS` from the caller shell, so `health.mode` stays `"mock"` and `inference_online` stays `false` regardless of any local `llama-server` on port `8000`.
+- `launch` forces `VIMIND_BACKEND=mock` and pins `VIMIND_CORS_ORIGINS=https://vimind.tech` and `VIMIND_INFERENCE_MODEL=vimind-176m` in the child process, so `health.mode` stays `"mock"` and `inference_online` stays `false` regardless of any local `llama-server` on port `8000`.
 - In `llama` mode (`VIMIND_BACKEND=llama`), `/api/health` synchronously calls `probe_llama_server(..., timeout=2.5)` to compute `inference_online`.
 - `get_inference_spec()` in `web/llama_client.py` (containing `launch_command`) is unused legacy code and is not exposed by `/api/health`.
