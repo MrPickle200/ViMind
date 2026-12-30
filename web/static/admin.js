@@ -35,6 +35,7 @@
     infModel: document.getElementById("admin-inf-model"),
     infApiKey: document.getElementById("admin-inf-api-key"),
     infKeyHint: document.getElementById("admin-inf-key-hint"),
+    infStartBtn: document.getElementById("admin-inf-start-btn"),
     infTestBtn: document.getElementById("admin-inf-test-btn"),
     infSaveBtn: document.getElementById("admin-inf-save-btn"),
     infResult: document.getElementById("admin-inf-result"),
@@ -466,6 +467,37 @@
     }
   }
 
+  async function handleStartInference() {
+    el.infStartBtn.disabled = true;
+    setAlert(el.infResult, "info", "Contacting the Colab inference manager…");
+    try {
+      const { resp, data } = await adminFetch("/api/admin/inference/start", { method: "POST" });
+      if (resp.status === 401 || resp.status === 403) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.infResult, "error", data?.detail || `Start request failed (HTTP ${resp.status}).`);
+        return;
+      }
+      const messages = {
+        starting: ["info", "Colab is starting. Use Test Connection in a minute to check availability."],
+        retrying: ["warn", "The manager will retry the start request automatically."],
+        ready: ["info", "The manager already lists a ready session. Use Test Connection to verify access."],
+        stopping: ["warn", "The session is stopping. Try again when it has stopped."],
+        stop_failed: ["error", "The previous session could not stop. Check the manager logs."],
+        failed: ["error", "The session failed to start. Check the manager logs."],
+      };
+      const [variant, message] = messages[data?.status] || ["error", "Could not confirm the session status."];
+      setAlert(el.infResult, variant, message);
+    } catch {
+      setAlert(el.infResult, "error", "Could not confirm the start request. Test Connection before trying again.");
+    } finally {
+      el.infStartBtn.disabled = false;
+    }
+  }
+
   async function handleTestInference() {
     el.infTestBtn.disabled = true;
     setAlert(el.infResult, "info", "Testing connection…");
@@ -572,6 +604,7 @@
       unlockAndLoad(el.tokenInput.value);
     });
 
+    el.infStartBtn.addEventListener("click", handleStartInference);
     el.infTestBtn.addEventListener("click", handleTestInference);
     el.infForm.addEventListener("submit", handleSaveInference);
     el.trafficDays.addEventListener("change", loadTraffic);

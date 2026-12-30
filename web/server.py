@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
+import httpx
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -296,6 +297,44 @@ async def get_admin_traffic(
             "cloudflare": cloudflare_summary,
         }
     )
+
+
+@app.post("/api/admin/inference/start")
+async def start_admin_inference(authorization: str | None = Header(default=None)) -> JSONResponse:
+    _require_admin(authorization)
+    token = os.getenv("VIMIND_MANAGER_TOKEN", "").strip()
+    if not token:
+        raise HTTPException(503, "Set VIMIND_MANAGER_TOKEN on the ViMind API server.")
+
+    try:
+        async with httpx.AsyncClient(
+            base_url="https://vimind-inference-manager.onrender.com",
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=75,
+        ) as client:
+            # Render can return a gateway error while waking a sleeping service.
+            response = await client.post("/start?rotate=true")
+            if response.status_code in (502, 503, 504):
+                await asyncio.sleep(2)
+                response = await client.get("/status")
+                current = response.json() if response.is_success else None
+                if isinstance(current, dict) and current.get("status") == "idle":
+                    response = await client.post("/start?rotate=true")
+            if response.status_code == 409:
+                response = await client.get("/status")
+            if response.status_code in (401, 403):
+                raise HTTPException(502, "The inference manager rejected the server credentials.")
+            response.raise_for_status()
+            payload = response.json()
+    except httpx.TimeoutException as exc:
+        raise HTTPException(504, "The manager timed out. Test Connection before trying again.") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Could not confirm the start request with the inference manager.") from exc
+
+    status = payload.get("status") if isinstance(payload, dict) else None
+    if status not in ("starting", "retrying", "ready", "stopping", "stop_failed", "failed"):
+        raise HTTPException(502, "Could not confirm the session status. Try again.")
+    return JSONResponse({"status": status}, status_code=response.status_code)
 
 
 @app.post("/api/admin/inference/test")
