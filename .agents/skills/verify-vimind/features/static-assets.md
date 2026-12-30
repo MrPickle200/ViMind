@@ -5,10 +5,11 @@ Static SPA assets serve the minimal English-default user chat HTML shell (`/`), 
 ## Sub-features
 
 - `index-html` serves `GET /` as `text/html` containing `<html lang="en" data-theme="dark">`, `What would you like to ask today?`, `chat-input`, `send-btn`, `theme-toggle-btn`, and `settings-modal`, while omitting engine/admin/Pages tokens (`llama.cpp`, `llama-server`, `vllm`, `inference-modal`, `device-status-pill`, `setting-admin-token`, `window.VIMIND_API_BASE`, `admin-panel`, `admin-token-input`) and removed controls (`attach-btn`, `file-input`, `attachment-badge`, `mic-btn`, `chat-history-list`, `setting-server-url`, `setting-server-api-key`).
-- `admin-html` serves `GET /admin` and `GET /admin/` as `text/html` containing `admin-panel`, `admin-auth-form`, `admin-token-input`, `admin-inference-form`, `admin-traffic-card`, `admin-recent-turns-body`, and `/static/admin.js`.
+- `admin-html` serves `GET /admin` and `GET /admin/` as `text/html` containing `admin-panel`, `admin-auth-form`, `admin-token-input`, `admin-inference-form`, `admin-inf-start-btn`, `admin-traffic-card`, `admin-recent-turns-body`, and `/static/admin.js`.
 - `app-js` serves `GET /static/app.js` with `javascript` in `content-type`, containing `vimind_chat_state_v1`, `/api/chat/completions`, `streamAssistantReply`, `VIMIND_API_BASE`, and `session_id`, and omitting `/api/settings/inference`, `setting-server-url`, and `setting-server-api-key`.
-- `admin-js` serves `GET /static/admin.js` with `javascript` in `content-type`, containing `/api/admin/inference`, `/api/admin/traffic`, and `vimind_admin_token`.
+- `admin-js` serves `GET /static/admin.js` with `javascript` in `content-type`, containing `/api/admin/inference/start`, `/api/admin/traffic`, and `vimind_admin_token`.
 - `styles-css` and `brand-icon` serve `/static/styles.css` (`text/css`) and `/assets/icon.png` (`image/png`).
+- `pages-build` verifies all three HTML outputs reference content-hashed assets, inject the API base before the application script and have matching no-cache routes in `_headers`.
 - `missing-assets-404` returns HTTP `404` for `/static/does-not-exist.js` and `/assets/missing.png`.
 
 ## How to get to it (user POV)
@@ -24,6 +25,8 @@ Preconditions:
 - `verify_vimind.py doctor --run-id "$RUN_ID"` exits `0`.
 
 - **Fetch and inspect assets.** Run `/home/daoviet/venvs/vimind/bin/python3 .agents/skills/verify-vimind/scripts/verify_vimind.py drive --run-id "$RUN_ID" --feature static-assets`. Exit code `0` and `static-assets.json` show `"ok": true`, zero `missing_markers`, zero `leaked_markers`, `missing_js_404: true`, and `missing_asset_404: true`.
+
+- Check that every `pages` entry is true. The harness runs the build script with Bash and `python3` on a temporary copy, using `https://api.example.invalid` as the test base. It leaves `web/dist/` untouched.
 
 ## Gotchas
 
