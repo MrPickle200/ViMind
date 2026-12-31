@@ -17,7 +17,7 @@ import httpx
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import BadRequestError
 from pydantic import BaseModel, Field, field_validator
@@ -38,7 +38,15 @@ from web.llama_client import (
     trim_messages_for_context,
     validate_inference_url,
 )
-from web.store import BackendKind, ChatTurnRecord, create_chat_store
+from web.store import (
+    BackendKind,
+    ChatTurnRecord,
+    FeedbackNotFoundError,
+    FeedbackRating,
+    FeedbackReason,
+    MessageFeedbackRecord,
+    create_chat_store,
+)
 from web.traffic import fetch_cloudflare_traffic
 
 WEB_DIR = Path(__file__).resolve().parent
@@ -119,7 +127,7 @@ _cors_origins = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
-    allow_methods=["GET", "POST", "PUT", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
 
@@ -168,6 +176,38 @@ class AdminInferenceUpdate(BaseModel):
 class AdminInferenceProbe(BaseModel):
     base_url: str = ""
     api_key: str | None = None
+
+
+class FeedbackRequest(BaseModel):
+    message_id: str = Field(..., min_length=1, max_length=128)
+    session_id: str = Field(..., min_length=1, max_length=128)
+    rating: FeedbackRating
+    reason: FeedbackReason | None = None
+    comment: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("message_id", "session_id")
+    @classmethod
+    def id_not_blank(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Identifier cannot be blank.")
+        return stripped
+
+    @field_validator("comment")
+    @classmethod
+    def normalize_comment(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip()
+        return stripped or None
+
+
+def _parse_rating_filter(value: Literal["all", "positive", "negative"]) -> int | None:
+    if value == "positive":
+        return 1
+    if value == "negative":
+        return -1
+    return None
 
 
 def _require_admin(authorization: str | None) -> None:
@@ -279,6 +319,76 @@ async def update_admin_inference(
     return JSONResponse({"ok": True, "config": ACTIVE_CONFIG.admin_summary()})
 
 
+@app.put("/api/feedback")
+async def put_feedback(req: FeedbackRequest) -> JSONResponse:
+    record = MessageFeedbackRecord(
+        message_id=req.message_id,
+        session_id=req.session_id,
+        rating=req.rating,
+        reason=req.reason,
+        comment=req.comment,
+    )
+    try:
+        saved = await asyncio.to_thread(CHAT_STORE.upsert_feedback, record)
+    except FeedbackNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse({"ok": True, "feedback": saved})
+
+
+@app.delete("/api/feedback/{message_id}")
+async def delete_feedback(
+    message_id: str,
+    session_id: str = Query(..., min_length=1, max_length=128),
+) -> JSONResponse:
+    clean_message_id = message_id.strip()
+    clean_session_id = session_id.strip()
+    if not clean_message_id or not clean_session_id:
+        raise HTTPException(status_code=400, detail="message_id and session_id cannot be blank.")
+    deleted = await asyncio.to_thread(CHAT_STORE.delete_feedback, clean_message_id, clean_session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Feedback not found.")
+    return JSONResponse({"ok": True, "deleted": True})
+
+
+@app.get("/api/admin/feedback")
+async def get_admin_feedback(
+    days: int = Query(default=7),
+    rating: Literal["all", "positive", "negative"] = Query(default="all"),
+    limit: int = Query(default=50),
+    authorization: str | None = Header(default=None),
+) -> JSONResponse:
+    _require_admin(authorization)
+    summary = await asyncio.to_thread(
+        CHAT_STORE.summarize_feedback,
+        days=days,
+        rating_filter=_parse_rating_filter(rating),
+        recent_limit=limit,
+    )
+    return JSONResponse({"ok": True, "feedback": summary})
+
+
+@app.get("/api/admin/feedback/export")
+async def export_admin_feedback(
+    days: int = Query(default=30),
+    rating: Literal["all", "positive", "negative"] = Query(default="all"),
+    limit: int = Query(default=5000),
+    authorization: str | None = Header(default=None),
+) -> Response:
+    _require_admin(authorization)
+    rows = await asyncio.to_thread(
+        CHAT_STORE.export_feedback,
+        days=days,
+        rating_filter=_parse_rating_filter(rating),
+        limit=limit,
+    )
+    body = "".join(f"{json.dumps(row, ensure_ascii=False)}\n" for row in rows)
+    return Response(
+        content=body,
+        media_type="application/x-ndjson",
+        headers={"Content-Disposition": 'attachment; filename="vimind-rlhf-feedback.jsonl"'},
+    )
+
+
 @app.get("/api/admin/traffic")
 async def get_admin_traffic(
     days: int = Query(default=7),
@@ -359,6 +469,7 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
     api_key = ACTIVE_CONFIG.api_key
     effective_model = ACTIVE_CONFIG.model if mode == "llama" else req.model
     session_id = req.session_id.strip() or str(uuid.uuid4())
+    assistant_message_id = str(uuid.uuid4())
 
     cfg = InferenceConfig(
         mode=mode,
@@ -393,7 +504,7 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
                 assistant_chunks.append(str(item.get("content") or ""))
                 return item
             if item_type == "meta":
-                enriched = {**item, "session_id": session_id}
+                enriched = {**item, "session_id": session_id, "message_id": assistant_message_id}
                 meta_info.update(enriched)
                 raw_backend = enriched.get("backend")
                 if raw_backend in ("mock", "llama", "fallback", "error"):
@@ -471,6 +582,7 @@ async def chat_completions(req: ChatCompletionRequest) -> StreamingResponse:
                     backend=final_backend,
                     user_content=user_prompt,
                     assistant_content="".join(assistant_chunks),
+                    assistant_message_id=assistant_message_id,
                     tokens=int(raw_tokens) if isinstance(raw_tokens, (int, float)) else None,
                     latency_ms=int(raw_latency) if isinstance(raw_latency, (int, float)) else None,
                     tok_per_sec=float(raw_tps) if isinstance(raw_tps, (int, float)) else None,

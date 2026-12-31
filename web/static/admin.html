@@ -398,15 +398,78 @@
                         <th>Backend</th>
                         <th>Prompt Preview</th>
                         <th>Latency</th>
+                        <th>Rating</th>
                       </tr>
                     </thead>
                     <tbody id="admin-recent-turns-body">
                       <tr>
-                        <td colspan="6" class="admin-table-empty">No data loaded yet.</td>
+                        <td colspan="7" class="admin-table-empty">No data loaded yet.</td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
+              </div>
+            </div>
+
+            <!-- RLHF Feedback Card -->
+            <div id="admin-feedback-card" class="admin-card">
+              <div class="admin-card-header">
+                <div>
+                  <h2>RLHF Feedback</h2>
+                  <p class="admin-card-desc">User ratings and qualitative notes collected on model responses.</p>
+                </div>
+                <div class="admin-toolbar">
+                  <select id="admin-feedback-rating" class="admin-select-compact" aria-label="Filter feedback rating">
+                    <option value="all" selected>All ratings</option>
+                    <option value="positive">Positive</option>
+                    <option value="negative">Negative</option>
+                  </select>
+                  <button id="admin-feedback-refresh-btn" class="btn-secondary" type="button">Refresh</button>
+                  <button id="admin-feedback-export-btn" class="btn-primary" type="button">Export JSONL</button>
+                </div>
+              </div>
+
+              <div id="admin-feedback-error" class="admin-alert error hidden" role="alert"></div>
+
+              <div class="admin-metrics-grid">
+                <div class="admin-metric">
+                  <span class="admin-metric-label">Total Ratings</span>
+                  <span id="fb-total" class="admin-metric-value mono">—</span>
+                </div>
+                <div class="admin-metric">
+                  <span class="admin-metric-label">Positive</span>
+                  <span id="fb-positive" class="admin-metric-value mono">—</span>
+                </div>
+                <div class="admin-metric">
+                  <span class="admin-metric-label">Negative</span>
+                  <span id="fb-negative" class="admin-metric-value mono">—</span>
+                </div>
+                <div class="admin-metric">
+                  <span class="admin-metric-label">Approval Rate</span>
+                  <span id="fb-rate" class="admin-metric-value mono">—</span>
+                </div>
+              </div>
+
+              <div id="admin-feedback-reasons" class="admin-breakdown"></div>
+
+              <div class="admin-table-wrap">
+                <table class="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Rating</th>
+                      <th>Model</th>
+                      <th>Reason</th>
+                      <th>Prompt Preview</th>
+                      <th>Comment</th>
+                    </tr>
+                  </thead>
+                  <tbody id="admin-feedback-body">
+                    <tr>
+                      <td colspan="6" class="admin-table-empty">No feedback loaded yet.</td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

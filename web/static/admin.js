@@ -56,6 +56,16 @@
     dbTurns24h: document.getElementById("db-turns-24h"),
     dbBreakdown: document.getElementById("admin-db-breakdown"),
     recentTurnsBody: document.getElementById("admin-recent-turns-body"),
+    feedbackRating: document.getElementById("admin-feedback-rating"),
+    feedbackRefreshBtn: document.getElementById("admin-feedback-refresh-btn"),
+    feedbackExportBtn: document.getElementById("admin-feedback-export-btn"),
+    feedbackError: document.getElementById("admin-feedback-error"),
+    fbTotal: document.getElementById("fb-total"),
+    fbPositive: document.getElementById("fb-positive"),
+    fbNegative: document.getElementById("fb-negative"),
+    fbRate: document.getElementById("fb-rate"),
+    feedbackReasons: document.getElementById("admin-feedback-reasons"),
+    feedbackBody: document.getElementById("admin-feedback-body"),
   };
 
   function readToken() {
@@ -309,6 +319,22 @@
     el.cfChart.appendChild(chartWrap);
   }
 
+  function createRatingBadge(rating) {
+    const badge = document.createElement("span");
+    const numeric = Number(rating);
+    if (numeric === 1) {
+      badge.className = "rating-badge positive";
+      badge.textContent = "👍 +1";
+    } else if (numeric === -1) {
+      badge.className = "rating-badge negative";
+      badge.textContent = "👎 -1";
+    } else {
+      badge.className = "rating-badge none";
+      badge.textContent = "—";
+    }
+    return badge;
+  }
+
   function renderDatabase(raw) {
     const db = normalizeDatabase(raw);
 
@@ -348,7 +374,7 @@
     if (!db.recentTurns.length) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 6;
+      td.colSpan = 7;
       td.className = "admin-table-empty";
       td.textContent = "No turns recorded yet.";
       tr.appendChild(td);
@@ -390,13 +416,175 @@
           ? `${Math.round(Number(turn.latency_ms))} ms`
           : "—";
 
+      const tdRating = document.createElement("td");
+      tdRating.className = "nowrap";
+      tdRating.appendChild(createRatingBadge(turn?.rating));
+
       tr.appendChild(tdTime);
       tr.appendChild(tdSession);
       tr.appendChild(tdModel);
       tr.appendChild(tdBackend);
       tr.appendChild(tdPrompt);
       tr.appendChild(tdLatency);
+      tr.appendChild(tdRating);
       el.recentTurnsBody.appendChild(tr);
+    }
+  }
+
+  function renderFeedback(raw) {
+    const fb = raw && typeof raw === "object" ? raw : {};
+    if (fb.error) {
+      setAlert(el.feedbackError, "error", String(fb.error));
+    }
+
+    el.fbTotal.textContent = formatNumber(fb.total ?? 0);
+    el.fbPositive.textContent = formatNumber(fb.positive ?? 0);
+    el.fbNegative.textContent = formatNumber(fb.negative ?? 0);
+    el.fbRate.textContent =
+      fb.positive_rate != null && Number.isFinite(Number(fb.positive_rate))
+        ? `${Number(fb.positive_rate).toFixed(1)}%`
+        : "—";
+
+    el.feedbackReasons.innerHTML = "";
+    const byReason = fb.by_reason && typeof fb.by_reason === "object" ? fb.by_reason : {};
+    const reasonKeys = Object.keys(byReason).sort((a, b) => (Number(byReason[b]) || 0) - (Number(byReason[a]) || 0));
+    for (const key of reasonKeys) {
+      const pill = document.createElement("span");
+      pill.className = "breakdown-pill";
+
+      const label = document.createElement("span");
+      label.textContent = key.replaceAll("_", " ");
+
+      const count = document.createElement("strong");
+      count.className = "mono";
+      count.textContent = formatNumber(byReason[key] ?? 0);
+
+      pill.appendChild(label);
+      pill.appendChild(count);
+      el.feedbackReasons.appendChild(pill);
+    }
+
+    el.feedbackBody.innerHTML = "";
+    const items = Array.isArray(fb.recent_feedback) ? fb.recent_feedback : [];
+    if (!items.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "admin-table-empty";
+      td.textContent = "No feedback recorded yet.";
+      tr.appendChild(td);
+      el.feedbackBody.appendChild(tr);
+      return;
+    }
+
+    for (const item of items) {
+      const tr = document.createElement("tr");
+
+      const tdTime = document.createElement("td");
+      tdTime.className = "mono nowrap";
+      tdTime.textContent = formatTime(item?.updated_at || item?.created_at);
+
+      const tdRating = document.createElement("td");
+      tdRating.className = "nowrap";
+      tdRating.appendChild(createRatingBadge(item?.rating));
+
+      const tdModel = document.createElement("td");
+      tdModel.className = "mono nowrap";
+      tdModel.textContent = String(item?.model || "—");
+
+      const tdReason = document.createElement("td");
+      tdReason.className = "nowrap";
+      tdReason.textContent = item?.reason ? String(item.reason).replaceAll("_", " ") : "—";
+
+      const tdPrompt = document.createElement("td");
+      tdPrompt.className = "prompt-preview-cell";
+      tdPrompt.textContent = String(item?.user_preview || "—");
+
+      const tdComment = document.createElement("td");
+      tdComment.className = "comment-preview-cell";
+      tdComment.textContent = item?.comment ? String(item.comment) : "—";
+
+      tr.appendChild(tdTime);
+      tr.appendChild(tdRating);
+      tr.appendChild(tdModel);
+      tr.appendChild(tdReason);
+      tr.appendChild(tdPrompt);
+      tr.appendChild(tdComment);
+      el.feedbackBody.appendChild(tr);
+    }
+  }
+
+  async function loadFeedback() {
+    if (!el.feedbackBody) return;
+    const days = Number(el.trafficDays.value) || 7;
+    const rating = el.feedbackRating?.value || "all";
+    el.feedbackRefreshBtn.disabled = true;
+    setAlert(el.feedbackError, "", "");
+
+    try {
+      const { resp, data } = await adminFetch(
+        `/api/admin/feedback?days=${encodeURIComponent(days)}&rating=${encodeURIComponent(rating)}`
+      );
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.feedbackError, "error", data?.detail || `Failed to load feedback (HTTP ${resp.status}).`);
+        return;
+      }
+      renderFeedback(data?.feedback);
+    } catch {
+      setAlert(el.feedbackError, "error", "Could not reach /api/admin/feedback.");
+    } finally {
+      el.feedbackRefreshBtn.disabled = false;
+    }
+  }
+
+  async function handleExportFeedback() {
+    const days = Number(el.trafficDays.value) || 30;
+    const rating = el.feedbackRating?.value || "all";
+    el.feedbackExportBtn.disabled = true;
+    setAlert(el.feedbackError, "", "");
+
+    try {
+      const resp = await fetch(
+        ui.apiUrl(
+          `/api/admin/feedback/export?days=${encodeURIComponent(days)}&rating=${encodeURIComponent(rating)}`
+        ),
+        { headers: authHeaders() }
+      );
+      if (resp.status === 401 || resp.status === 403 || resp.status === 503) {
+        let data = null;
+        try {
+          data = await resp.json();
+        } catch {
+          data = null;
+        }
+        writeToken("");
+        showLockedView(authErrorMessage(resp.status, data));
+        return;
+      }
+      if (!resp.ok) {
+        setAlert(el.feedbackError, "error", `Failed to export feedback (HTTP ${resp.status}).`);
+        return;
+      }
+
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "vimind-rlhf-feedback.jsonl";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      ui.showToast("Exported vimind-rlhf-feedback.jsonl.");
+    } catch {
+      setAlert(el.feedbackError, "error", "Could not export feedback JSONL.");
+    } finally {
+      el.feedbackExportBtn.disabled = false;
     }
   }
 
@@ -455,7 +643,7 @@
       showUnlockedView();
       renderInferenceConfig(data?.config || {});
       setAlert(el.infResult, "", "");
-      await loadTraffic();
+      await Promise.all([loadTraffic(), loadFeedback()]);
       if (!silentAuto) {
         ui.showToast("Admin console unlocked.");
       }
@@ -584,6 +772,7 @@
     el.tokenInput.value = "";
     setAlert(el.infResult, "", "");
     setAlert(el.trafficError, "", "");
+    if (el.feedbackError) setAlert(el.feedbackError, "", "");
     showLockedView("");
     ui.showToast("Signed out of Admin Console.");
   }
@@ -607,8 +796,14 @@
     el.infStartBtn.addEventListener("click", handleStartInference);
     el.infTestBtn.addEventListener("click", handleTestInference);
     el.infForm.addEventListener("submit", handleSaveInference);
-    el.trafficDays.addEventListener("change", loadTraffic);
+    el.trafficDays.addEventListener("change", () => {
+      loadTraffic();
+      loadFeedback();
+    });
     el.trafficRefreshBtn.addEventListener("click", loadTraffic);
+    if (el.feedbackRating) el.feedbackRating.addEventListener("change", loadFeedback);
+    if (el.feedbackRefreshBtn) el.feedbackRefreshBtn.addEventListener("click", loadFeedback);
+    if (el.feedbackExportBtn) el.feedbackExportBtn.addEventListener("click", handleExportFeedback);
   }
 
   function init() {

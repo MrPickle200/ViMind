@@ -3,7 +3,16 @@
 
   const STORAGE_KEY = "vimind_chat_state_v1";
   const MAX_MESSAGE_CHARS = 4000;
+  const MAX_FEEDBACK_COMMENT_CHARS = 1000;
   const CHAR_COUNTER_THRESHOLD = 3200;
+  const FEEDBACK_REASONS = [
+    { id: "incorrect", labelKey: "feedbackReasonIncorrect" },
+    { id: "unhelpful", labelKey: "feedbackReasonUnhelpful" },
+    { id: "incomplete", labelKey: "feedbackReasonIncomplete" },
+    { id: "off_topic", labelKey: "feedbackReasonOffTopic" },
+    { id: "formatting", labelKey: "feedbackReasonFormatting" },
+    { id: "other", labelKey: "feedbackReasonOther" },
+  ];
   const API_BASE = String(window.VIMIND_API_BASE || "").replace(/\/+$/, "");
   const apiUrl = (path) => `${API_BASE}${path}`;
 
@@ -79,6 +88,21 @@
       messageTooLongToast: "Message is too long (max 4,000 characters).",
       requestFailedPrefix: "Unable to send request:",
       serverOfflineMsg: "Could not reach the server. Please try again later.",
+      feedbackUpAria: "Good response",
+      feedbackDownAria: "Bad response",
+      feedbackPanelTitle: "What went wrong with this response? (optional)",
+      feedbackReasonIncorrect: "Incorrect",
+      feedbackReasonUnhelpful: "Unhelpful",
+      feedbackReasonIncomplete: "Incomplete",
+      feedbackReasonOffTopic: "Off-topic",
+      feedbackReasonFormatting: "Formatting",
+      feedbackReasonOther: "Other",
+      feedbackCommentPlaceholder: "Add optional details…",
+      feedbackSubmit: "Submit",
+      feedbackCancel: "Close",
+      feedbackSavedToast: "Feedback saved.",
+      feedbackRemovedToast: "Feedback removed.",
+      feedbackErrorToast: "Could not save feedback. Please try again.",
     },
     vi: {
       sidebarAria: "Sidebar điều hướng",
@@ -126,6 +150,21 @@
       messageTooLongToast: "Tin nhắn quá dài (tối đa 4.000 ký tự).",
       requestFailedPrefix: "Không thể gửi yêu cầu:",
       serverOfflineMsg: "Hiện chưa kết nối được tới máy chủ. Vui lòng thử lại sau.",
+      feedbackUpAria: "Phản hồi tốt",
+      feedbackDownAria: "Phản hồi chưa tốt",
+      feedbackPanelTitle: "Phản hồi này có vấn đề gì? (tùy chọn)",
+      feedbackReasonIncorrect: "Sai thông tin",
+      feedbackReasonUnhelpful: "Chưa hữu ích",
+      feedbackReasonIncomplete: "Chưa đầy đủ",
+      feedbackReasonOffTopic: "Lạc đề",
+      feedbackReasonFormatting: "Định dạng",
+      feedbackReasonOther: "Khác",
+      feedbackCommentPlaceholder: "Thêm chi tiết (tùy chọn)…",
+      feedbackSubmit: "Gửi",
+      feedbackCancel: "Đóng",
+      feedbackSavedToast: "Đã lưu đánh giá.",
+      feedbackRemovedToast: "Đã xóa đánh giá.",
+      feedbackErrorToast: "Không thể lưu đánh giá. Vui lòng thử lại.",
     },
   };
 
@@ -446,6 +485,220 @@
     );
   }
 
+  function getFeedbackState(msg) {
+    if (!msg.feedback || typeof msg.feedback !== "object") {
+      msg.feedback = {
+        rating: null,
+        reason: null,
+        comment: "",
+        draftReason: null,
+        draftComment: "",
+        panelOpen: false,
+        saving: false,
+      };
+    }
+    return msg.feedback;
+  }
+
+  function rerenderMessageRow(msg) {
+    const idx = messages.indexOf(msg);
+    if (idx < 0) return;
+    const existing = el.messagesView.children[idx];
+    if (!existing) return;
+    const next = createMessageNode(msg, idx === messages.length - 1);
+    el.messagesView.replaceChild(next, existing);
+  }
+
+  function thumbsSvg(direction) {
+    if (direction === "up") {
+      return (
+        `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ` +
+        `stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+        `<path d="M7 10v12"/>` +
+        `<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>` +
+        `</svg>`
+      );
+    }
+    return (
+      `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" ` +
+      `stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">` +
+      `<path d="M17 14V2"/>` +
+      `<path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"/>` +
+      `</svg>`
+    );
+  }
+
+  async function handleFeedbackToggle(msg, targetRating) {
+    const msgId = msg.meta?.message_id;
+    if (!msgId) return;
+    const sid = msg.meta?.session_id || sessionId;
+    const fb = getFeedbackState(msg);
+    if (fb.saving) return;
+
+    const prev = { ...fb };
+    fb.saving = true;
+    rerenderMessageRow(msg);
+
+    try {
+      if (fb.rating === targetRating) {
+        const resp = await fetch(
+          apiUrl(`/api/feedback/${encodeURIComponent(msgId)}?session_id=${encodeURIComponent(sid)}`),
+          { method: "DELETE" }
+        );
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        fb.rating = null;
+        fb.reason = null;
+        fb.comment = "";
+        fb.draftReason = null;
+        fb.draftComment = "";
+        fb.panelOpen = false;
+        showToast(t("feedbackRemovedToast"));
+      } else {
+        const resp = await fetch(apiUrl("/api/feedback"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            message_id: msgId,
+            session_id: sid,
+            rating: targetRating,
+            reason: null,
+            comment: null,
+          }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        const saved = data?.feedback;
+        fb.rating = saved?.rating === -1 ? -1 : 1;
+        fb.reason = saved?.reason || null;
+        fb.comment = saved?.comment || "";
+        fb.draftReason = fb.reason;
+        fb.draftComment = fb.comment;
+        fb.panelOpen = fb.rating === -1;
+        showToast(t("feedbackSavedToast"));
+      }
+    } catch {
+      Object.assign(fb, prev);
+      showToast(t("feedbackErrorToast"));
+    } finally {
+      fb.saving = false;
+      rerenderMessageRow(msg);
+    }
+  }
+
+  async function handleFeedbackSubmit(msg) {
+    const msgId = msg.meta?.message_id;
+    if (!msgId) return;
+    const sid = msg.meta?.session_id || sessionId;
+    const fb = getFeedbackState(msg);
+    if (fb.saving) return;
+
+    const cleanComment = String(fb.draftComment || "").trim().slice(0, MAX_FEEDBACK_COMMENT_CHARS);
+    fb.saving = true;
+    rerenderMessageRow(msg);
+
+    try {
+      const resp = await fetch(apiUrl("/api/feedback"), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message_id: msgId,
+          session_id: sid,
+          rating: -1,
+          reason: fb.draftReason || null,
+          comment: cleanComment || null,
+        }),
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const saved = data?.feedback;
+      fb.rating = -1;
+      fb.reason = saved?.reason || null;
+      fb.comment = saved?.comment || "";
+      fb.draftReason = fb.reason;
+      fb.draftComment = fb.comment;
+      fb.panelOpen = false;
+      showToast(t("feedbackSavedToast"));
+    } catch {
+      showToast(t("feedbackErrorToast"));
+    } finally {
+      fb.saving = false;
+      rerenderMessageRow(msg);
+    }
+  }
+
+  function createFeedbackPanel(msg) {
+    const fb = getFeedbackState(msg);
+    const panel = document.createElement("div");
+    panel.className = "feedback-panel";
+
+    const title = document.createElement("div");
+    title.className = "feedback-panel-title";
+    title.textContent = t("feedbackPanelTitle");
+    panel.appendChild(title);
+
+    const reasonsWrap = document.createElement("div");
+    reasonsWrap.className = "feedback-reasons";
+    FEEDBACK_REASONS.forEach((reason) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `feedback-reason-chip${fb.draftReason === reason.id ? " selected" : ""}`;
+      chip.dataset.reason = reason.id;
+      chip.textContent = t(reason.labelKey);
+      chip.setAttribute("aria-pressed", String(fb.draftReason === reason.id));
+      chip.disabled = fb.saving;
+      chip.addEventListener("click", () => {
+        fb.draftReason = fb.draftReason === reason.id ? null : reason.id;
+        reasonsWrap.querySelectorAll(".feedback-reason-chip").forEach((node) => {
+          const isSelected = node.dataset.reason === fb.draftReason;
+          node.classList.toggle("selected", isSelected);
+          node.setAttribute("aria-pressed", String(isSelected));
+        });
+      });
+      reasonsWrap.appendChild(chip);
+    });
+    panel.appendChild(reasonsWrap);
+
+    const textarea = document.createElement("textarea");
+    textarea.className = "feedback-comment-input";
+    textarea.rows = 2;
+    textarea.maxLength = MAX_FEEDBACK_COMMENT_CHARS;
+    textarea.placeholder = t("feedbackCommentPlaceholder");
+    textarea.value = fb.draftComment || "";
+    textarea.disabled = fb.saving;
+    textarea.addEventListener("input", () => {
+      fb.draftComment = textarea.value;
+    });
+    panel.appendChild(textarea);
+
+    const actions = document.createElement("div");
+    actions.className = "feedback-panel-actions";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn-secondary";
+    cancelBtn.textContent = t("feedbackCancel");
+    cancelBtn.disabled = fb.saving;
+    cancelBtn.addEventListener("click", () => {
+      fb.draftReason = fb.reason;
+      fb.draftComment = fb.comment;
+      fb.panelOpen = false;
+      rerenderMessageRow(msg);
+    });
+
+    const submitBtn = document.createElement("button");
+    submitBtn.type = "button";
+    submitBtn.className = "btn-primary";
+    submitBtn.textContent = t("feedbackSubmit");
+    submitBtn.disabled = fb.saving;
+    submitBtn.addEventListener("click", () => handleFeedbackSubmit(msg));
+
+    actions.appendChild(cancelBtn);
+    actions.appendChild(submitBtn);
+    panel.appendChild(actions);
+
+    return panel;
+  }
+
   function createMessageNode(msg, isLast) {
     const row = document.createElement("div");
     row.className = `msg-row ${msg.role}`;
@@ -505,6 +758,34 @@
         actionsBar.appendChild(regenBtn);
       }
 
+      if (msg.meta?.message_id) {
+        const fb = getFeedbackState(msg);
+
+        const upBtn = document.createElement("button");
+        upBtn.type = "button";
+        upBtn.className = `msg-icon-action feedback-btn${fb.rating === 1 ? " active-up" : ""}`;
+        upBtn.setAttribute("data-feedback", "up");
+        upBtn.setAttribute("aria-label", t("feedbackUpAria"));
+        upBtn.setAttribute("title", t("feedbackUpAria"));
+        upBtn.setAttribute("aria-pressed", String(fb.rating === 1));
+        upBtn.disabled = fb.saving;
+        upBtn.innerHTML = thumbsSvg("up");
+        upBtn.addEventListener("click", () => handleFeedbackToggle(msg, 1));
+        actionsBar.appendChild(upBtn);
+
+        const downBtn = document.createElement("button");
+        downBtn.type = "button";
+        downBtn.className = `msg-icon-action feedback-btn${fb.rating === -1 ? " active-down" : ""}`;
+        downBtn.setAttribute("data-feedback", "down");
+        downBtn.setAttribute("aria-label", t("feedbackDownAria"));
+        downBtn.setAttribute("title", t("feedbackDownAria"));
+        downBtn.setAttribute("aria-pressed", String(fb.rating === -1));
+        downBtn.disabled = fb.saving;
+        downBtn.innerHTML = thumbsSvg("down");
+        downBtn.addEventListener("click", () => handleFeedbackToggle(msg, -1));
+        actionsBar.appendChild(downBtn);
+      }
+
       if (msg.meta?.tok_per_sec) {
         const tel = document.createElement("span");
         tel.className = "msg-telemetry";
@@ -513,6 +794,10 @@
       }
 
       row.appendChild(actionsBar);
+
+      if (msg.meta?.message_id && getFeedbackState(msg).panelOpen) {
+        row.appendChild(createFeedbackPanel(msg));
+      }
     }
 
     row.querySelectorAll(".copy-code-btn").forEach((btn) => {
