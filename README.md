@@ -8,7 +8,7 @@
 
 My initial purpose was to train a small model that can write code, solve math problems, and be fluent in both Vietnamese and English. At this time, most of the training data is in English, so I can't say whether Vimind knows anything about Vietnam (my hometown).
 
-I built this project to learn more about what it takes to train a real language model from scratch, rather than just fine-tuning an existing one. Currently, I'm in the continual training phase of the process, hope I can make it to the end!
+I built this project to learn more about what it takes to train a real language model from scratch, rather than just fine-tuning an existing one. The model has completed all three training stages (Pre-training, Continual Pre-training, and Supervised Fine-Tuning) and has been evaluated with `lm-evaluation-harness` (see [`model/notebook/benchmark-result.ipynb`](./model/notebook/benchmark-result.ipynb)).
 
 ## Where you can find the newest updates
 - This GitHub repo
@@ -51,16 +51,23 @@ source .venv/bin/activate
 
 ## Training Data
 
-### Pretrain
-Trained on [HuggingFaceTB/smollm-corpus](https://huggingface.co/datasets/HuggingFaceTB/smollm-corpus) (interleaved 50/50, `max_len=1024`):
+Total training budget: **~5.18B tokens** across three stages (`max_len=1024`; SFT token counts marked `*` are estimated from the training mixture and step counts, matching [`model/notebook/benchmark-result.ipynb`](./model/notebook/benchmark-result.ipynb)).
+
+### Pre-training (~2.47B tokens, 37,642 steps)
+Trained on [HuggingFaceTB/smollm-corpus](https://huggingface.co/datasets/HuggingFaceTB/smollm-corpus) (interleaved 50/50):
 - `fineweb-edu-dedup` (50%)
 - `cosmopedia-v2` (50%)
 
-### Continual Training
-Weighted streaming mix (~524M tokens, `max_len=1024`) across math, code, and general knowledge:
-- **Math (40%)**: [HuggingFaceTB/finemath](https://huggingface.co/datasets/HuggingFaceTB/finemath) (`finemath-4plus`)
-- **Python Code (30%)**: [Ananda100/python-clean-codeparrot](https://huggingface.co/datasets/Ananda100/python-clean-codeparrot)
+### Continual Pre-training (~2.48B tokens, 25,218 steps)
+Weighted streaming mix across math, Python code, and general knowledge replay:
+- **Math (40%)**: [HuggingFaceTB/finemath](https://huggingface.co/datasets/HuggingFaceTB/finemath) (`finemath-4plus`, `infiwebmath-4plus`)
+- **Code / Python (30%)**: [OpenCoder-LLM/opc-annealing-corpus](https://huggingface.co/datasets/OpenCoder-LLM/opc-annealing-corpus) (`synthetic_qa`, `algorithmic_corpus`) and [Ananda100/python-clean-codeparrot](https://huggingface.co/datasets/Ananda100/python-clean-codeparrot)
 - **General / Replay (30%)**: [HuggingFaceTB/smollm-corpus](https://huggingface.co/datasets/HuggingFaceTB/smollm-corpus) (`fineweb-edu-dedup`)
+
+### Instruction Tuning / SFT (~225M* tokens, 4,500 cumulative steps)
+Two sequential SFT runs using Alpaca-style chat formatting (`### System:` / `### User:` / `### Assistant:`) and assistant-only loss masking (`ignore_index=-100`):
+- **Run 1 / V1 (3,500 steps, ~185M* tokens)**: `SmolTalk` (35%), [meta-math/MetaMathQA](https://huggingface.co/datasets/meta-math/MetaMathQA) (35%), [iamtarun/python_code_instructions_18k_alpaca](https://huggingface.co/datasets/iamtarun/python_code_instructions_18k_alpaca) (30%)
+- **Run 2 / V2 (1,000 steps, ~40M* tokens; logged as V3 in notebooks after an aborted V2 run)**: `SmolTalk` (25%), `MetaMathQA` (25%), `Python Alpaca` (25%), `Math-IIO-68K` (15%), `IDENTITY_DATA` (10%)
 
 ## Chat Interface
 

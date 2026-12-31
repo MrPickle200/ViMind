@@ -1,0 +1,387 @@
+\documentclass{article}
+
+\usepackage[preprint]{neurips_2025}
+
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\def\UrlBreaks{\do\/\do\_\do\-\do\.}
+\usepackage{booktabs}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{nicefrac}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=blue!60!black,
+    urlcolor=blue!60!black
+}
+
+\title{ViMind: Training a 176M Language Model\\from Scratch on Commodity Hardware}
+
+\author{
+  Viet Dao \\
+  FPT University \\
+  \texttt{vietdthe204143@fpt.edu.vn}
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Training capable large language models (LLMs) typically requires large GPU clusters and relies heavily on high-level training frameworks that obscure low-level implementation details. In this technical report, we introduce \textbf{ViMind}, a 176.22M-parameter decoder-only language model whose architecture and three-stage training loop (Pre-training, Continual Pre-training, and Supervised Fine-Tuning) are implemented directly in PyTorch and executed entirely on commodity cloud GPUs (Kaggle and Colab T4s). Across the three stages, ViMind is trained on approximately 5.18B tokens (sum of rounded stage estimates: 5.175B) with a 1,024-token context window, incorporating modern Transformer components including Rotary Positional Embeddings (RoPE), SwiGLU feed-forward layers, RMSNorm, weight tying, and KV caching. We report detailed convergence curves, domain-level evaluation losses, and an empirical post-mortem of early pre-training divergence caused by \texttt{bfloat16} instability on Turing T4 GPUs combined with excessive learning rates. Under zero-shot \texttt{lm-evaluation-harness} evaluation across ten benchmarks, \texttt{vimind-176m-instruct} achieves a 48.82 Core Average and 36.53 Overall Average. It trails the heavily trained \texttt{SmolLM2-135M-Instruct} baseline by only 1.76 points on Core Average while outperforming it on BoolQ (59.14 vs.\ 43.30) and matching near-chance MMLU performance (25.10 vs.\ 24.66). Finally, we export ViMind to Hugging Face \texttt{LlamaForCausalLM} and GGUF formats for practical serving via \texttt{vLLM} and \texttt{llama.cpp}. Source code, checkpoints, and interactive web demo assets are publicly released at \url{https://github.com/MrPickle200/ViMind} and \url{https://huggingface.co/MrPickle191/vimind}.
+\end{abstract}
+
+% ============================================================
+\section{Introduction}
+% ============================================================
+
+Modern open-weight language models have lowered the barrier to deploying capable assistants, yet a substantial gap persists between reading LLM theory and actually training a complete model from random initialization to live serving. High-level training stacks abstract away critical engineering decisions, including mixed-precision stability on legacy hardware, streaming data sharding under HTTP rate limits, checkpoint resumption across ephemeral GPU sessions, loss masking, and weight conversion for downstream inference engines, while frontier-scale runs remain financially out of reach for individual researchers and students.
+
+The goal of \textbf{ViMind} is to demonstrate that a complete, modern small language model (SLM) lifecycle can be built, debugged, evaluated, and served end-to-end on commodity hardware (free/low-cost Kaggle and Colab T4 GPUs). Although the project's original aspiration included bilingual Vietnamese--English proficiency, the training corpora curated in this first release are overwhelmingly English; we explicitly scope our claims and evaluation accordingly. Rather than competing with industrial multi-trillion-token models, ViMind documents a transparent, reproducible reference of what works (and what fails) at the 176M-parameter scale.
+
+Our main contributions are threefold:
+\begin{itemize}
+    \item \textbf{End-to-end PyTorch architecture and three-stage pipeline:} We implement a 176.22M-parameter Transformer decoder (RoPE, SwiGLU, RMSNorm, tied embeddings, KV cache) and pure-PyTorch \citep{paszke2019pytorch} training loops covering Pre-training, Continual Pre-training, and SFT, alongside ecosystem utilities for tokenization (\texttt{tokenizers}), streaming (\texttt{datasets}), evaluation (\texttt{vLLM}/\texttt{lm-eval}), and serving (\texttt{llama.cpp}).\footnote{\raggedright Core libraries: \url{https://github.com/huggingface/tokenizers}, \url{https://github.com/huggingface/datasets}, and \url{https://github.com/huggingface/transformers}.}
+    \item \textbf{Quantitative training dynamics, benchmarks, and failure analysis:} We document convergence over $\sim$5.18B tokens, compare \texttt{vimind-176m-instruct} against five open instruct baselines on ten standard benchmarks, and analyze practical failures including early pre-training divergence (\texttt{bf16} on T4 + high LR), mild general-domain forgetting during CPT, and a logged checkpoint gap.
+    \item \textbf{Open weights, conversion tooling, and live serving stack:} We release model checkpoints on Hugging Face and Kaggle, a zero-patch GGUF conversion wrapper (\path{convert_vimind_to_gguf.py}), and a FastAPI web chat interface backed by \texttt{llama-server}.
+\end{itemize}
+
+% ============================================================
+\section{Related Work}
+% ============================================================
+
+\paragraph{Small Language Models (SLMs).}
+Sub-1B language models have attracted growing interest for edge deployment and academic study. Early baselines such as GPT-2 \citep{radford2019language} (124M--355M) and Pythia-160M \citep{biderman2023pythia} established standard open benchmarks using learned positional embeddings or GPT-NeoX-style blocks on $\sim$300B tokens. More recent models adopt LLaMA-inspired architectures \citep{touvron2023llama} and drastically larger, curated token budgets: SmolLM2-135M and 360M \citep{allal2025smollm2} train on multi-trillion-token educational, math, and code corpora, while TinyLlama-1.1B \citep{zhang2024tinyllama} and Qwen2.5-0.5B/1.5B \citep{yang2024qwen25} push small-model reasoning further through massive compute and post-training. ViMind occupies the 150M--200M tier with a far smaller compute budget ($\sim$5.18B tokens), trading benchmark ceiling for full single-author transparency.
+
+\paragraph{From-Scratch Training Projects.}
+Minimalist repositories such as nanoGPT \citep{karpathy2022nanogpt}, LitGPT \citep{litgpt2023}, and MiniMind \citep{gong2024minimind} provide accessible implementations for building small GPT- or LLaMA-style models from scratch. While nanoGPT focuses primarily on pre-training over pre-tokenized binary files and LitGPT wraps orchestration inside Lightning utilities, MiniMind offers a compact educational pipeline covering pre-training through post-training on very small models. ViMind complements these efforts by documenting the full lifecycle of a 176.22M-parameter model trained under ephemeral cloud-notebook constraints, covering Byte-Level BPE tokenizer training via Hugging Face \texttt{tokenizers}, streaming Pre-training, Continual Pre-training, assistant-masked SFT, \texttt{LlamaForCausalLM} weight conversion, standardized \texttt{lm-evaluation-harness} benchmarking, and \texttt{llama.cpp} deployment.
+
+% ============================================================
+\section{Methodology}
+% ============================================================
+
+\subsection{Model Architecture}
+
+ViMind is a 24-layer, decoder-only Transformer \citep{vaswani2017attention} with 176.22M parameters, summarized in Table~\ref{tab:arch}. Following modern LLaMA-style designs \citep{touvron2023llama}, it incorporates:
+\begin{itemize}
+    \item \textbf{Rotary Positional Embeddings (RoPE)} \citep{su2024roformer} applied to queries and keys in every attention head with base $\theta = 10{,}000.0$, supporting positional offsets for incremental decoding.
+    \item \textbf{Pre-Norm RMSNorm} \citep{zhang2019root} ($\epsilon = 10^{-6}$) preceding both attention and feed-forward sublayers, plus a final RMSNorm before the output head.
+    \item \textbf{SwiGLU Feed-Forward Network} \citep{shazeer2020glu} with bias-free projections $W_{\text{gate}}$, $W_{\text{up}}$, and $W_{\text{down}}$ and intermediate width $d_{\text{ff}} = 2{,}048$.
+    \item \textbf{Multi-Head Causal Attention with KV Caching:} Queries, keys, and values use bias-free linear projections while the output projection $W_o$ retains a bias term. During autoregressive decoding, per-layer key/value buffers are appended and optionally reordered for beam search.
+    \item \textbf{Weight Tying and Residual Scaling:} Token embeddings and the language modeling head share parameters ($W_{\text{head}} = W_{\text{embed}}$). Linear and embedding weights are initialized from $\mathcal{N}(0, 0.02)$, with output projections ($W_o$ and $W_{\text{down}}$) scaled by $1/\sqrt{2 L}$ ($L=24$).
+\end{itemize}
+
+\begin{table}[t]
+  \centering
+  \caption{ViMind-176M architectural configuration.}
+  \label{tab:arch}
+  \small
+  \begin{tabular}{lc|lc}
+    \toprule
+    \textbf{Component} & \textbf{Value} & \textbf{Component} & \textbf{Value} \\
+    \midrule
+    Decoder layers ($L$) & 24 & Vocabulary size ($V$) & 8,192 \\
+    Hidden dimension ($d_{\text{model}}$) & 768 & Context length ($T_{\max}$) & 1,024 \\
+    Attention heads ($H$, MHA) & 12 & RoPE base ($\theta$) & 10,000.0 \\
+    Head dimension ($d_k$) & 64 & RMSNorm $\epsilon$ & $10^{-6}$ \\
+    SwiGLU FFN dim ($d_{\text{ff}}$) & 2,048 & Dropout & 0.0 \\
+    Embeddings / LM head & Tied & \textbf{Total parameters} & \textbf{176.22M} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Tokenizer and Chat Template.}
+After prototyping a pure-Python Byte-Level BPE implementation, we trained an 8,192-vocabulary Byte-Level BPE tokenizer using Hugging Face \texttt{tokenizers} over streamed \texttt{fineweb-edu-dedup} and \texttt{cosmopedia-v2} text, reserving special tokens \texttt{<|endoftext|>}, \texttt{<|pad|>}, and \texttt{<|unk|>}. A compact 8K vocabulary reduces embedding parameter overhead ($\sim$6.3M parameters, 3.6\% of the model), allocating capacity to depth (24 layers). For SFT and serving, we use an Alpaca-style turn template:
+\begin{quote}
+\footnotesize\ttfamily
+\#\#\# System:\textbackslash n\{system\}\textbackslash n\\
+\#\#\# User:\textbackslash n\{user\}\textbackslash n\\
+\#\#\# Assistant:\textbackslash n\{assistant\}<|endoftext|>
+\end{quote}
+When exporting to Hugging Face format, \texttt{bos\_token}, \texttt{eos\_token}, and \texttt{pad\_token} are all mapped to \texttt{<|endoftext|>} alongside the corresponding Jinja chat template.
+
+\subsection{Data Preparation \& Composition}
+
+Figure~\ref{fig:data-mixture} summarizes the token budget ($\sim$5.18B tokens total; rounded stage estimates sum to 5.175B) and dataset mixtures across all three training stages. Pre-training and Continual PT counts are computed directly from steps $\times$ effective tokens per step, whereas SFT token counts (marked~$*$) are estimated from sequence lengths and step counts.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/data_mixture.pdf}
+  \caption{Token budget and dataset composition across ViMind's three training stages ($\sim$5.18B tokens total; sum of rounded stage counts is 5.175B). Asterisks ($*$) denote estimated SFT token counts.}
+  \label{fig:data-mixture}
+\end{figure}
+
+\begin{itemize}\setlength{\emergencystretch}{2em}
+    \item \textbf{Pre-training ($\sim$2.47B tokens, 37,642 steps):} Interleaved 50/50 stream from \path{HuggingFaceTB/smollm-corpus} \citep{benallal2024smollmcorpus}: \path{fineweb-edu-dedup} (50\%) and \path{cosmopedia-v2} (50\%), packed continuously into chunks of $T_{\max}+1 = 1{,}025$ tokens separated by \texttt{<|endoftext|>}.
+    \item \textbf{Continual Pre-training ($\sim$2.48B tokens, 25,218 steps):} Weighted streaming mixture targeting math and Python reasoning while retaining general knowledge: \textbf{Math (40\%)} from \path{HuggingFaceTB/finemath} \citep{finemath2024} (\path{finemath-4plus}, \path{infiwebmath-4plus}), \textbf{Code/Python (30\%)} from \path{OpenCoder-LLM/opc-annealing-corpus} \citep{opcannealing2024} (\path{synthetic_qa}, \path{algorithmic_corpus}) and \path{Ananda100/python-clean-codeparrot} \citep{codeparrotclean}, and \textbf{General Replay (30\%)} from \path{fineweb-edu-dedup} \citep{benallal2024smollmcorpus}. Documents are filtered to $16$--$1{,}024$ tokens so each sample fits inside a single context window.
+    \item \textbf{Supervised Fine-Tuning ($\sim$225M$^*$ tokens, 4,500 cumulative steps):} Conducted in two sequential runs. \textbf{Run 1 (SFT-V1, 3,500 steps, $\sim$185M$^*$ tokens)} mixes \path{HuggingFaceTB/smoltalk} (35\%) \citep{smoltalk2024}, \path{meta-math/MetaMathQA} (35\%) \citep{yu2023metamath}, and \path{iamtarun/python_code_instructions_18k_alpaca} (30\%) \citep{pythonalpaca2023}. \textbf{Run 2 (SFT-V2, 1,000 steps, $\sim$40M$^*$ tokens;}\footnote{Raw training logs and plot scripts label this run \texttt{V3} because an earlier \texttt{V2} attempt failed and was superseded. Note also that the exact source repository for \texttt{Math-IIO-68K} and the exact example count of \texttt{IDENTITY\_DATA} are not archived in the training notebooks.} \textbf{rebalanced mixture)} shifts to \texttt{SmolTalk} (25\%), \texttt{MetaMathQA} (25\%), and \texttt{Python Alpaca} (25\%), adding \texttt{Math-IIO-68K} (15\%) for basic arithmetic and \texttt{IDENTITY\_DATA} (10\%) for ViMind self-identification QA.
+\end{itemize}
+
+\paragraph{Streaming vs.\ Local Loading, Padding, and Loss Masking.}
+Pre-training and CPT stream directly via Hugging Face \texttt{IterableDataset} with shuffle buffers of 10,000 examples and \texttt{num\_workers=0} to avoid duplicate shard pulls and disk exhaustion on cloud notebooks. In SFT, \texttt{MetaMathQA} and \texttt{Python Alpaca} are loaded locally (holding out 500 validation examples each) while \texttt{SmolTalk} is streamed. Batches use \textbf{dynamic padding} to the longest sequence in the micro-batch (padded with \texttt{<|endoftext|>}), and \textbf{assistant-only loss masking} sets labels to \texttt{ignore\_index=-100} for all system, user, and padding tokens. On a representative SFT micro-batch (shape $12 \times 551$), only 29.20\% of tokens contribute active loss gradients.
+
+\subsection{Training Setup \& Infrastructure}
+
+All primary training runs executed on Kaggle dual-T4 GPUs ($2 \times 16$\,GB VRAM, Turing architecture, no native hardware \texttt{bfloat16}) and Colab T4 GPUs using PyTorch \citep{paszke2019pytorch} \texttt{nn.DataParallel}, the AdamW optimizer \citep{loshchilov2019adamw}, and automatic mixed precision (\texttt{float16} with \texttt{GradScaler}). Kaggle enforces $\sim$12-hour wall-clock session limits, so each training loop checks elapsed time against a safety buffer (11.0--11.5\,h) and serializes full resumable state (\texttt{model}, \texttt{optimizer}, \texttt{scheduler}, \texttt{scaler}, \texttt{step}, \texttt{loss}). Weight decay is applied only to tensors with $\text{dim} \ge 2$, excluding norms and biases.
+
+Table~\ref{tab:hparams} lists hyperparameters for each stage; compute wall-clock estimates, random seeds, and public artifact locations are consolidated in Appendix~\ref{app:compute}. SFT Run 2 (SFT-V2) shares the exact hardware and training stack as Run 1 (SFT-V1).
+
+\begin{table}[t]
+  \centering
+  \caption{Training hyperparameters across stages using AdamW \citep{loshchilov2019adamw}. Run-tag prefixes denote notebook stages (\texttt{PT-}, \texttt{CPT-}, \texttt{SFT-}). ``PT (Stable)'' reflects the final PT-V12--V16 run resumed from step 10,108 across Kaggle T4$\times$2 and Colab T4; the earlier diverged branch (PT-V5--V8) used \texttt{bfloat16} and $\text{LR}=6\text{e-}4 \to 4\text{e-}4$. ``dyn.'' denotes dynamic padding to the longest sequence per micro-batch.}
+  \label{tab:hparams}
+  \small
+  \setlength{\tabcolsep}{3.5pt}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Hyperparameter} & \textbf{PT (Stable)} & \textbf{CPT} & \textbf{SFT V1} & \textbf{SFT V2} \\
+    \midrule
+    Hardware & Kaggle T4$\times$2 / Colab T4 & Kaggle T4$\times$2 & Kaggle T4$\times$2 & Same as SFT V1 \\
+    AMP precision & \texttt{float16} & \texttt{float16} & \texttt{float16} & \texttt{float16} \\
+    Optimizer & AdamW (fused) & AdamW & AdamW & AdamW \\
+    Betas $(\beta_1, \beta_2)$ & $(0.9, 0.95)$ & $(0.9, 0.95)$ & $(0.9, 0.95)$ & $(0.9, 0.95)$ \\
+    Weight decay & 0.1 & 0.1 & 0.01 & 0.01 \\
+    Grad clip norm & 1.0 & 1.0 & 1.0 & 1.0 \\
+    Micro-batch $\times$ accum & $16 \times 4$ & $12 \times 8$ & $12 \times 8$ (dyn.) & $12 \times 8$ (dyn.) \\
+    Tokens / step & 65,536 & 98,304 & variable & variable \\
+    Peak LR & $2 \times 10^{-4}$ & $5 \times 10^{-5}$ & $2.5 \times 10^{-5}$ & $^{\dagger}$ \\
+    LR schedule & Cosine ($\min=0.1\times$) & Cosine ($\min=0.1\times$) & Cosine ($\min=0$) & Cosine ($\min=0$) \\
+    Warmup steps & 2,000 & 300 & 150 & $^{\dagger}$ \\
+    Target / executed steps & 50,000 / 37,642 & 28,000 / 25,218 & 3,500 / 3,500 & 1,000 / 1,000 \\
+    Tokens trained & $\sim$2.47B & $\sim$2.48B & $\sim$185M$^*$ & $\sim$40M$^*$ \\
+    Logged throughput & $\sim$12.7k tok/s & --- & $\sim$12.0k tok/s & --- \\
+    \bottomrule
+  \end{tabular}%
+  }
+  \vspace{2pt}
+  {\scriptsize $^*$Estimated SFT token counts from step counts and sequence lengths. $^{\dagger}$Exact SFT V2 peak LR and warmup steps were not separately preserved in the archived notebook.}
+\end{table}
+
+\subsection{Inference \& Serving Pipeline}
+
+ViMind supports two deployment paths built from a single Hugging Face export:
+\begin{enumerate}
+    \item \textbf{Conversion to \texttt{LlamaForCausalLM} (for \texttt{vLLM} evaluation):} Because ViMind's decoder shares the exact mathematical structure of LLaMA, \texttt{export-serve.ipynb} maps state dictionary keys into \texttt{LlamaForCausalLM} (see Table~\ref{tab:mapping} in Appendix~\ref{app:compute}) with \texttt{tie\_word\_embeddings=True}, \texttt{hidden\_act="silu"}, and \texttt{attention\_bias=True} (setting zero biases for $q/k/v$ while preserving ViMind's trained $W_o$ bias). Forward equivalence is asserted at $\max|\Delta \text{logits}| < 10^{-4}$ before saving in \texttt{float16} Safetensors alongside the Jinja chat template.
+    \item \textbf{Conversion to GGUF (for \texttt{llama.cpp} serving):} Our wrapper \path{model/convert_vimind_to_gguf.py} invokes \texttt{llama.cpp}'s \path{convert_hf_to_gguf.py} \citep{gerganov2023llamacpp} while overriding \path{get_vocab_base_pre} to return \texttt{"gpt-2"} for ViMind's 8,192-vocab Byte-Level BPE tokenizer (trained with \texttt{tokenizers}). This avoids patching \texttt{llama.cpp} directly and supports \texttt{f16}, \texttt{f32}, \texttt{bf16}, and \texttt{q8\_0} output types (default \texttt{f16}). A FastAPI gateway (\path{web/server.py}) exposes bilingual Vietnamese/English chat, SSE streaming, sampling controls, and SSRF-validated dynamic inference URLs pointing to \texttt{llama-server}.
+\end{enumerate}
+
+% ============================================================
+\section{Experiments \& Results}
+% ============================================================
+
+\subsection{Training Dynamics}
+
+\paragraph{Pre-training: Divergence vs.\ Stable Convergence.}
+Figure~\ref{fig:pretrain-loss} contrasts our initial failed pre-training branch (PT-V5--V8) with the recovered stable run (PT-V12--V16). Early runs executed with \texttt{bfloat16} autocast on T4 GPUs (which lack native Tensor Core \texttt{bf16} support) and aggressive learning rates ($6\times10^{-4} \to 4\times10^{-4}$). Training loss stalled above 7.7 and oscillated wildly up to 20.32 (PT-V7, step 19,550). Resuming from step 10,108 in \texttt{float16} with \texttt{GradScaler} and lowering the peak LR to $2\times10^{-4}$ immediately stabilized optimization: loss dropped to 2.71 at resume, reached a minimum logged checkpoint loss of \textbf{2.2399} (step 18,466), and finished at \textbf{2.4151} ($\text{PPL} \approx 11.19$) at step 37,642. Mild upward drift between steps 18.5k and 33k may reflect shard distribution shifts or checkpoint-level variance (note sparse logging between steps 19.7k and 24.9k), before settling near 2.36--2.42.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/pretrain_loss.pdf}
+  \caption{Pre-training cross-entropy loss. (a) Separate diverged runs (PT-V5--V8, \texttt{bf16} on T4, LR $6\text{e-}4 \to 4\text{e-}4$) versus stable runs (PT-V12--V16, \texttt{fp16}, max LR $2\text{e-}4$, resumed at step 10,108). (b) Zoomed view of the stable trajectory highlighting the sparse logging gap between steps 19.7k and 24.9k.}
+  \label{fig:pretrain-loss}
+\end{figure}
+
+\paragraph{Continual Pre-training and Domain Shift.}
+Figure~\ref{fig:cpt-loss}(a) shows CPT training loss dropping from 2.4294 (step 50) to 1.8313 (step 11,050) across runs CPT-V2 and CPT-V4. \emph{Note on missing logs:} run logs between steps 11,178 and 20,050 were not preserved from an overwritten Kaggle session and are plotted explicitly as a shaded dashed gap rather than interpolated as observed data; run CPT-V8 resumes at 2.0826 (step 20,050) and concludes at 2.0781 (step 25,218). Domain-specific evaluation in Figure~\ref{fig:cpt-loss}(b) reveals clear specialization alongside mild forgetting (additional intermediate-checkpoint deltas appear in Appendix~\ref{app:cpt-eval}):
+\begin{itemize}
+    \item \textbf{Math} (\texttt{finemath-4plus}): $2.5440 \to 1.7355 \to 1.6457 \to \mathbf{1.5697}$ ($-38.3\%$).
+    \item \textbf{Python} (\texttt{codeparrot}): $2.1427 \to 1.2245 \to \mathbf{1.1785} \to 1.2344$ ($-42.4\%$ vs.\ Base).
+    \item \textbf{General} (\texttt{fineweb-edu}): $2.6978 \to 2.7001 \to 2.6552 \to \mathbf{2.8221}$ ($+4.6\%$).
+\end{itemize}
+Even with 30\% general replay, extended math/code exposure after step 11.2k slightly degraded general-domain perplexity, illustrating classic capacity trade-offs at 176M parameters.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/continual_loss.pdf}
+  \caption{Continual Pre-training dynamics. (a) Training loss with the missing log gap (11.2k--20.1k) shaded and dashed. (b) Domain evaluation loss: math and Python drop sharply, while general text rises $+0.12$ vs.\ Base ($+0.17$ after step 11.2k).}
+  \label{fig:cpt-loss}
+\end{figure}
+
+\paragraph{Supervised Fine-Tuning (SFT-V1 $\to$ SFT-V2).}
+Figure~\ref{fig:sft-loss} plots SFT convergence across both sequential runs. \emph{Importantly, SFT loss is computed strictly over assistant tokens (\texttt{ignore\_index=-100}), so its magnitude is not directly comparable to all-token PT/CPT loss.} Validation loss decreases monotonically throughout Run 1 (SFT-V1) from 0.9145 (step 250) to 0.7488 ($\text{PPL}=2.11$, step 3,500). Transitioning to Run 2 (SFT-V2, logged as V3 in notebooks) with \texttt{Math-IIO-68K} and \texttt{IDENTITY\_DATA} further reduces validation loss to a best score of \textbf{0.6924 ($\text{PPL}=2.00$)} at cumulative step 4,500, with train loss dropping from 1.3546 (step 1) to 0.5582 (step 4,500).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/sft_loss.pdf}
+  \caption{SFT loss and validation perplexity (assistant tokens only) across Run 1 (SFT-V1, 3,500 steps) and Run 2 (SFT-V2, +1,000 steps; logged as V3 in raw notebooks). Best validation checkpoint occurs at cumulative step 4,500 (loss 0.6924, PPL 2.00).}
+  \label{fig:sft-loss}
+\end{figure}
+
+\subsection{Benchmark Evaluation}
+
+\paragraph{Protocol.}
+We evaluate \texttt{vimind-176m-instruct} alongside five open-weight instruct/chat models using \texttt{lm-evaluation-harness} \citep{gao2024lmeval} with the \texttt{vLLM} backend \citep{kwon2023vllm} (\texttt{dtype=auto}, \texttt{max\_model\_len=1024}, \texttt{gpu\_memory\_utilization=0.8}, \texttt{num\_fewshot=0}, \texttt{batch\_size=auto}). Evaluation covers ten tasks split into three groups: \textbf{Core} (log-likelihood, no chat template: HellaSwag \citep{zellers2019hellaswag}, PIQA \citep{bisk2020piqa}, ARC-Easy \citep{clark2018arc}, WinoGrande \citep{sakaguchi2020winogrande}, BoolQ \citep{clark2019boolq}), \textbf{Advanced} (ARC-Challenge \citep{clark2018arc}, OpenBookQA \citep{mihaylov2018openbookqa}, LAMBADA-OpenAI \citep{paperno2016lambada}), and \textbf{Instruct} (with \texttt{--apply\_chat\_template}; \texttt{max\_gen\_toks=512} for generative IFEval \citep{zhou2023ifeval}, and log-likelihood MMLU \citep{hendrycks2021mmlu}). Note that all comparisons are strictly Instruct-to-Instruct; base-only checkpoints (e.g., GPT-2, Pythia) were not evaluated in this suite.
+
+\begin{table}[t]
+  \centering
+  \caption{Zero-shot \texttt{lm-evaluation-harness} results (\texttt{vLLM}, \texttt{max\_model\_len=1024}) across small instruct models. HellaSwag, PIQA, ARC-E, ARC-C, and OBQA report length-normalized accuracy (\texttt{acc\_norm}); WinoGrande, BoolQ, LAMBADA, and MMLU report raw \texttt{acc}; LAMBADA PPL is lower-is-better ($\downarrow$). Core Avg averages the first five tasks; Overall Avg averages the ten accuracy columns (using IFEval P-Strict). Both averages are computed from the displayed two-decimal entries and rounded half-up for internal consistency (raw unrounded \texttt{lm-eval} JSON logs are not archived; \texttt{benchmark-result.ipynb} lists 48.83 for ViMind Core Avg and 39.87 for SmolLM2-135M Overall Avg). Bold marks the task where ViMind-176M-Inst meaningfully exceeds SmolLM2-135M-Inst (MMLU remains near the 25\% random baseline).}
+  \label{tab:benchmark}
+  \scriptsize
+  \setlength{\tabcolsep}{3.0pt}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{lccccccccccccc}
+    \toprule
+    \textbf{Model} & \textbf{HS} & \textbf{PIQA} & \textbf{ARC-E} & \textbf{WG} & \textbf{BoolQ} & \textbf{ARC-C} & \textbf{OBQA} & \textbf{LAMB.} & \textbf{PPL$\downarrow$} & \textbf{IFEval-P} & \textbf{IFEval-I} & \textbf{MMLU} & \textbf{Core / All} \\
+    \midrule
+    Qwen2.5-1.5B-Inst   & 68.27 & 76.01 & 75.93 & 62.90 & 77.98 & 46.50 & 40.40 & 61.15 &  5.90 & 38.82 & 49.52 & 58.30 & 72.22 / 60.63 \\
+    Qwen2.5-0.5B-Inst   & 52.41 & 70.24 & 59.22 & 55.88 & 67.95 & 33.87 & 34.80 & 50.13 & 11.72 & 25.88 & 35.61 & 42.22 & 61.14 / 49.26 \\
+    TinyLlama-1.1B-Chat & 60.43 & 74.48 & 54.84 & 60.38 & 61.65 & 32.68 & 35.60 & 61.09 &  5.90 & 12.38 & 22.06 & 24.78 & 62.36 / 47.83 \\
+    SmolLM2-360M-Inst   & 56.78 & 71.27 & 49.16 & 57.62 & 42.20 & 33.96 & 36.00 & 50.98 & 11.03 & 32.16 & 43.53 & 25.77 & 55.41 / 45.59 \\
+    SmolLM2-135M-Inst   & 42.94 & 66.81 & 48.78 & 51.07 & 43.30 & 27.82 & 33.00 & 39.67 & 25.50 & 20.70 & 34.53 & 24.66 & 50.58 / 39.88 \\
+    \midrule
+    \textbf{ViMind-176M-Inst} & 31.05 & 60.99 & 42.51 & 50.43 & \textbf{59.14} & 24.91 & 29.80 & 26.80 & 76.68 & 14.60 & 27.22 & 25.10 & 48.82 / 36.53 \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/benchmark_comparison.pdf}
+  \caption{Accuracy comparison across ten zero-shot benchmarks (excluding LAMBADA PPL and IFEval I-Strict).}
+  \label{fig:benchmark}
+\end{figure}
+
+Table~\ref{tab:benchmark} and Figure~\ref{fig:benchmark} highlight three clear takeaways:
+\begin{itemize}
+    \item \textbf{Competitive Core Average despite tiny token budget:} \texttt{vimind-176m-instruct} reaches \textbf{48.82 Core Avg} and \textbf{36.53 Overall Avg}, sitting only 1.76 points below SmolLM2-135M-Instruct on Core Avg (50.58) despite training on orders of magnitude fewer tokens ($\sim$5.18B vs.\ SmolLM2's multi-trillion-token budget).
+    \item \textbf{Notable strengths and anomalies:} On \textbf{BoolQ} (59.14), ViMind surpasses both SmolLM2-135M-Instruct (43.30) and SmolLM2-360M-Instruct (42.20). On \textbf{WinoGrande} (50.43), it nearly matches SmolLM2-135M-Instruct (51.07). On \textbf{IFEval}, ViMind attains 14.60\% P-Strict and 27.22\% I-Strict, exceeding TinyLlama-1.1B-Chat (12.38\% / 22.06\%). MMLU scores cluster near random chance ($\sim$25\%) across all sub-400M models and TinyLlama-1.1B.
+    \item \textbf{Weak discourse modeling and knowledge recall:} LAMBADA exposes the main deficit of a 5.18B-token budget: 26.80\% accuracy and 76.68 PPL versus 39.67\% and 25.50 PPL for SmolLM2-135M-Instruct. HellaSwag similarly lags by 11.89 points.
+\end{itemize}
+
+\subsection{Qualitative Analysis}
+
+Table~\ref{tab:qualitative} presents representative raw outputs captured directly from the training notebooks at \textbf{SFT-V1 (step 3,500)} and after CPT. Note that these qualitative excerpts reflect the intermediate SFT-V1 checkpoint rather than the final released SFT-V2 (step 4,500) model evaluated in Table~\ref{tab:benchmark}, illustrating both format acquisition and typical small-model failure modes.
+
+\begin{table}[!ht]
+  \centering
+  \caption{Representative qualitative outputs logged during training (\texttt{instruction-\allowbreak tuning.ipynb} at SFT-V1 step 3,500, rather than the released SFT-V2 checkpoint at step 4,500, and \texttt{continual-\allowbreak training.ipynb} after CPT).}
+  \label{tab:qualitative}
+  \small
+  \begin{tabular}{>{\raggedright\arraybackslash}p{1.9cm} >{\raggedright\arraybackslash}p{3.4cm} >{\raggedright\arraybackslash}p{5.0cm} >{\raggedright\arraybackslash}p{2.0cm}}
+    \toprule
+    \textbf{Stage} & \textbf{Prompt} & \textbf{Model Output (excerpt)} & \textbf{Diagnosis} \\
+    \midrule
+    SFT-V1 (step 3,500) & \emph{Solve for x: $3x + 7 = 22$} & ``To solve for x, we need to isolate the variable... subtracting 7 from both sides... $3x = 22 - 7$... dividing both sides by 3. This gives us $x = 4$.'' & \textbf{Right procedure, wrong arithmetic} ($15/3=5$) \\
+    \midrule
+    SFT-V1 (step 3,500) & \emph{Write a Python function \texttt{binary\_search(arr, target)}...} & ``Here's a Python function... \texttt{if not isinstance(arr, list)... return -1}'' [repeated verbatim until limit] & \textbf{Format OK, repetition loop} \\
+    \midrule
+    SFT-V1 (step 3,500) & \emph{Explain the difference between a list and a tuple in Python in 2 sentences.} & ``A list is a data structure that contains elements from a larger set, while a tuple... contains one or more elements. A list is often used to store a large amount of data, while a tuple is used to store a large amount of data.'' & \textbf{Good format (2 sentences), factual hallucination} \\
+    \midrule
+    CPT (base continuation) & \emph{3 + 3 = ?} & ``\texttt{Apr 21, 2018} $\left(x-1\right)\left(x^2+5x+4\right)$ \#\#\#\# Explanation: To solve this we need to find the common denominator...'' & \textbf{Off-topic web-math continuation} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+These examples confirm that instruction tuning reliably teaches conversational structure (step-by-step explanation style, Markdown code fences, requested sentence counts), while exposing classic 176M-scale limitations: arithmetic slip-ups, degenerate repetition without tuned penalties, and plausible-sounding factual hallucinations.
+
+% ============================================================
+\section{Discussion \& Limitations}
+% ============================================================
+
+\paragraph{Lessons Learned.}
+\begin{enumerate}
+    \item \textbf{Check hardware precision before blaming LR alone:} Enabling \texttt{bfloat16} on Turing T4 GPUs produced severe numerical instability (loss $>20$) that appeared identical to an LR blow-up. Switching to \texttt{float16} with \texttt{GradScaler} alongside a lower LR ($2\times10^{-4}$) resolved the issue immediately.
+    \item \textbf{Design checkpoints and logs for interrupted sessions:} Ephemeral 12-hour cloud sessions require saving optimizer, scheduler, and scaler states alongside model weights. Critically, failing to persist metrics files outside ephemeral working directories created the unlogged 11.2k--20.1k gap in CPT.
+    \item \textbf{Streaming stability under rate limits:} Unauthenticated streaming from Hugging Face triggered HTTP warnings and intermittent read timeouts on \path{train-00116-of-00234.parquet}. Using an authenticated \texttt{HF\_TOKEN}, keeping \texttt{num\_workers=0} for \texttt{IterableDataset}, and caching smaller SFT splits locally prevented stalled runs.
+    \item \textbf{Chat template alignment across train and eval:} Consistent serialization (\texttt{\#\#\# System/User/Assistant} + \texttt{<|endoftext|>}) between SFT masking and the Jinja \texttt{chat\_template} embedded in \path{tokenizer_config.json} is essential for \texttt{vLLM} and \texttt{lm-eval}'s \texttt{--apply\_chat\_template} mode to behave correctly.
+\end{enumerate}
+
+\paragraph{Limitations.}
+\begin{itemize}
+    \item \textbf{Model capacity and token budget:} At 176.22M parameters and $\sim$5.18B tokens, ViMind struggles with multi-step arithmetic, exact factual recall (e.g., list vs.\ tuple mutability), and low-perplexity long-range continuation (LAMBADA PPL 76.68).
+    \item \textbf{Short context window:} Training with $T_{\max} = 1{,}024$ restricts multi-turn dialogue history, long code files, and RAG-style prompting.
+    \item \textbf{English-centric corpus:} Although bilingual Vietnamese--English support was an initial project ambition, actual training data is predominantly English; Vietnamese fluency is not systematically evaluated.
+    \item \textbf{Reproducibility and missing baselines:} Streaming data iteration across resumed Kaggle sessions introduces nondeterminism, and evaluation currently omits base-only checkpoints (GPT-2, Pythia) and \texttt{llama.cpp} token-generation throughput measurements.
+    \item \textbf{Notebook-oriented codebase:} Training code lives in cloud notebooks using \texttt{DataParallel} rather than optimized distributed \texttt{DDP}/FSDP or specialized FlashAttention kernels.
+\end{itemize}
+
+% ============================================================
+\section{Conclusion}
+% ============================================================
+
+We presented \textbf{ViMind}, a 176.22M-parameter decoder-only language model implemented in pure PyTorch and trained across three stages ($\sim$5.18B tokens) on commodity T4 GPUs. By combining modern architectural choices (RoPE, SwiGLU, RMSNorm, tied embeddings, KV caching) with careful recovery from precision/LR divergence, assistant-only SFT masking, and direct weight export to \texttt{LlamaForCausalLM} and GGUF, ViMind achieves 48.82 Core Average and 36.53 Overall Average on zero-shot \texttt{lm-evaluation-harness} benchmarks while remaining deployable through \texttt{vLLM} and \texttt{llama.cpp}. Future work will focus on extending the context window beyond 1,024 tokens, enriching arithmetic and bilingual Vietnamese--English data mixtures, evaluating quantized GGUF checkpoints (\texttt{Q4\_K\_M}/\texttt{Q8\_0}), and migrating training notebooks into a reproducible CLI pipeline.
+
+% ============================================================
+% References (not counted toward NeurIPS page limit)
+% ============================================================
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+% ============================================================
+% Appendix (unlimited pages in NeurIPS format)
+% ============================================================
+\clearpage
+\appendix
+
+\section{Compute, Reproducibility, and Artifact Details}
+\label{app:compute}
+
+Table~\ref{tab:artifacts} summarizes public resources, wall-clock estimates, and reproducibility notes for ViMind v1.
+
+\begin{table}[H]
+  \centering
+  \caption{Summary of public artifacts and reproducibility metadata.}
+  \label{tab:artifacts}
+  \scriptsize
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Resource} & \textbf{Location / Detail} \\
+    \midrule
+    Source code \& web UI & \url{https://github.com/MrPickle200/ViMind} \\
+    Hugging Face weights & \url{https://huggingface.co/MrPickle191/vimind} (branch: \texttt{instruct}) \\
+    Kaggle models & \url{https://www.kaggle.com/models/daoviet/vimind} \\
+    GGUF conversion script & \path{model/convert_vimind_to_gguf.py} (\texttt{f16/f32/bf16/q8\_0}) \\
+    Training notebooks & \path{model/notebook/} (tokenizer, pre-training, continual, SFT) \\
+    Evaluation notebooks & \path{model/notebook/{benchmark,benchmark-result}.ipynb} \\
+    Estimated PT wall-clock & $\sim$54\,h on Kaggle T4$\times$2 (2.47B tokens @ $\sim$12.7k tok/s) \\
+    CPT wall-clock & Not logged \\
+    Estimated SFT-V1 wall-clock & $\sim$4.3\,h on Kaggle T4$\times$2 ($\sim$185M$^*$ tokens @ $\sim$12.0k tok/s) \\
+    SFT-V2 wall-clock & Not logged \\
+    Base random seed & \texttt{42} (with \texttt{42 + start\_step} on resumed PT streams) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Weight Mapping to \texttt{LlamaForCausalLM}.}
+Table~\ref{tab:mapping} documents the exact parameter conversion verified to $\max|\Delta \text{logits}| < 10^{-4}$ in \path{export-serve.ipynb}.
+
+\begin{table}[H]
+  \centering
+  \caption{Parameter mapping from ViMind (PyTorch) to Hugging Face \texttt{LlamaForCausalLM}.}
+  \label{tab:mapping}
+  \scriptsize
+  \setlength{\tabcolsep}{5pt}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{ViMind Parameter} & \textbf{\texttt{LlamaForCausalLM} Parameter} \\
+    \midrule
+    \texttt{embed.weight} & \texttt{model.embed\_tokens.weight} \& \texttt{lm\_head.weight} (tied) \\
+    \texttt{norm.weight} & \texttt{model.norm.weight} \\
+    \texttt{decoders.\{i\}.norm\_attn.weight} & \texttt{model.layers.\{i\}.input\_layernorm.weight} \\
+    \texttt{decoders.\{i\}.norm\_ffn.weight} & \texttt{model.layers.\{i\}.post\_attention\_layernorm.weight} \\
+    \texttt{decoders.\{i\}.attn.W\_\{q,k,v\}.weight} & \texttt{model.layers.\{i\}.self\_attn.\{q,k,v\}\_proj.weight} \\
+    \emph{(zero tensor, shape $d_{\text{model}}$)} & \texttt{model.layers.\{i\}.self\_attn.\{q,k,v\}\_proj.bias} \\
+    \texttt{decoders.\{i\}.attn.W\_o.\{weight,bias\}} & \texttt{model.layers.\{i\}.self\_attn.o\_proj.\{weight,bias\}} \\
+    \texttt{decoders.\{i\}.ffn.w\_\{gate,up,down\}.weight} & \texttt{model.layers.\{i\}.mlp.\{gate,up,down\}\_proj.weight} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{Additional Domain Evaluation Details}
+\label{app:cpt-eval}
+
+During notebook development, \path{continual-training.ipynb} evaluated the final CPT checkpoint against an intermediate checkpoint (\texttt{default/8}) on 15 batches $\times$ 8 samples per domain (seed 999), reporting \textbf{Math} $1.6641 \to 1.5697$ ($\text{PPL}: 5.28 \to 4.81$, $\Delta = -0.0944$), \textbf{Python} $1.2294 \to 1.2344$ ($\text{PPL}: 3.42 \to 3.44$, $\Delta = +0.0050$), and \textbf{General} $2.8454 \to 2.8221$ ($\text{PPL}: 17.21 \to 16.81$, $\Delta = -0.0234$; the $0.0001$ difference relative to displayed values reflects rounding of raw notebook floats). The end-to-end Base-to-V8 comparison plotted in Figure~\ref{fig:cpt-loss}(b) originates from the consolidated summary in \path{benchmark-result.ipynb}.
+
+\end{document}
