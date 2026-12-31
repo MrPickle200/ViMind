@@ -11,3 +11,22 @@ web/dist/
 .env
 web/inference-config.log
 web/data/
+
+/inference-manager/
+.wrangler/
+
+# LaTeX build artifacts and scratch/review copies
+model/reports/**/*.aux
+model/reports/**/*.bbl
+model/reports/**/*.blg
+model/reports/**/*.fdb_latexmk
+model/reports/**/*.fls
+model/reports/**/*.log
+model/reports/**/*.out
+model/reports/**/*.synctex.gz
+model/reports/**/*.toc
+model/reports/**/*.lof
+model/reports/**/*.lot
+model/reports/**/*.xdv
+model/reports/**/Styles/
+model/reports/**/review_copy/

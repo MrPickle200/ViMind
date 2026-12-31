@@ -1,6 +1,6 @@
 # Hardware
 
-## All the training process was done on Kaggle T4 GPU x2 and Colab T4 GPU. Make sure you choose the right hardware for your training process =))
+## All the training process was done on Kaggle T4 GPU x2 and Colab T4 GPU. Make sure you choose the right hardware for your training process.
 
 # Checkpoint
 
