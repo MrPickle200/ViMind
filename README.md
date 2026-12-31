@@ -12,6 +12,7 @@ I built this project to learn more about what it takes to train a real language 
 
 ## Where you can find the newest updates
 - This GitHub repo
+- Technical report: https://www.alphaxiv.org/abs/2612.vimind-language-model-commodity-hardware
 - Kaggle: https://www.kaggle.com/models/daoviet/vimind
 - Hugging Face: https://huggingface.co/MrPickle191/vimind
 
