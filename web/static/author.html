@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>About author · ViMind</title>
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/author.css">
+<body>
+<main>
+ <header>
+  <a href="/">← ViMind</a>
+  <span>About author</span>
+  <i id="location"></i>
+  <button id="theme-toggle-btn" class="theme-toggle-pill" type="button" title="Toggle light / dark theme" aria-label="Toggle light or dark theme">
+    <svg class="icon-sun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="5" />
+      <line x1="12" y1="1" x2="12" y2="3" />
+      <line x1="12" y1="21" x2="12" y2="23" />
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+      <line x1="1" y1="12" x2="3" y2="12" />
+      <line x1="21" y1="12" x2="23" y2="12" />
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+    </svg>
+    <svg class="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+    </svg>
+  </button>
+ </header>
+ <section class="bio">
+  <small id="title"></small>
+  <h1 id="name"></h1>
+  <p id="bio" role="status">Loading profile…</p>
+  <div id="links" hidden>
+   <a id="cv">View CV ↗</a>
+   <a id="github">GitHub ↗</a>
+  </div>
+ </section>
+ <figure>
+  <svg id="surface" viewBox="0 0 460 325" role="img" aria-label="The radial sinc function with its central peak, concentric ripples and contour projection">
+   <g fill="none" stroke="currentColor">
+    <path d="M30 220 230 128 430 220 230 312Z" opacity=".45"/>
+    <path d="M130 174 330 266 M330 174 130 266 M230 220V16" stroke-dasharray="3 4" opacity=".45"/>
+    <g id="contours" stroke-width=".8" opacity=".6"></g>
+    <g id="mesh" stroke-width=".75" stroke-linejoin="round"></g>
+    <g id="trace">
+     <path stroke-width="2"/>
+     <line stroke-dasharray="3 3"/>
+     <circle r="4.5" fill="currentColor" stroke="var(--bg-main)" stroke-width="1.5"/>
+     <circle r="2.5" fill="currentColor"/>
+    </g>
+   </g>
+   <text x="337" y="279">x</text><text x="112" y="279">y</text>
+   <text x="239" y="22">z</text>
+   <text x="20" y="34">z = sin(r) / r</text>
+   <text x="20" y="56">r² = x² + y²</text>
+  </svg>
+  <figcaption><b>Figure 1.</b> The radial sinc function.
+   <button id="motion" type="button" aria-label="Pause animation" title="Pause animation">Ⅱ</button>
+  </figcaption>
+ </figure>
+ <section class="work" hidden>
+  <h2><em>01</em> Projects</h2>
+ </section>
+ <section class="results" hidden>
+  <h2><em>02</em> Achievements</h2>
+ </section>
+ <footer>ViMind &nbsp; / &nbsp; Author profile <span>§ 1</span></footer>
+</main>
+<script src="/static/author.js"></script>
+</body>
+</html>

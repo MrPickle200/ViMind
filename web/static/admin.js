@@ -2,6 +2,88 @@
   "use strict";
 
   const TOKEN_KEY = "vimind_admin_token";
+  const authorForm = document.getElementById("author-form");
+  const authorFields = ["name", "title", "location", "bio", "github", "cv"];
+  const collections = ["projects", "achievements"];
+
+  function addAuthorRow(key, item = {}) {
+    const row = document.createElement("fieldset");
+    row.className = "admin-form";
+    const project = key === "projects";
+    row.innerHTML = `
+      <label class="form-field">Tiêu đề<input name="itemTitle" maxlength="200" required></label>
+      ${project
+        ? '<label class="form-field">Liên kết<input name="url" type="url" required></label>'
+        : '<label class="form-field">Mô tả<textarea name="description" rows="3" maxlength="4000" required></textarea></label>'}
+      <button type="button" class="btn-secondary">Xóa mục</button>`;
+    row.elements.itemTitle.value = item.title || "";
+    const field = project ? "url" : "description";
+    row.elements[field].value = item[field] || "";
+    row.querySelector("button").onclick = () => row.remove();
+    document.getElementById(key).append(row);
+    return row;
+  }
+
+  async function loadAuthor() {
+    const status = document.getElementById("author-status");
+    authorForm.classList.add("hidden");
+    status.textContent = "Đang tải…";
+    try {
+      const resp = await fetch(ui.apiUrl("/api/author"), { cache: "no-store" });
+      if (!resp.ok) throw new Error();
+      const data = await resp.json();
+      for (const key of authorFields) {
+        authorForm.elements[key].value = data[key];
+      }
+      for (const key of collections) {
+        document.getElementById(key).replaceChildren();
+        data[key].forEach(item => addAuthorRow(key, item));
+      }
+      authorForm.querySelector("output").textContent = "";
+      authorForm.classList.remove("hidden");
+      status.textContent = "";
+    } catch {
+      status.textContent = "Không tải được hồ sơ. Hãy tải lại trang.";
+    }
+  }
+
+  for (const button of authorForm.querySelectorAll("[data-add]")) {
+    button.onclick = () => addAuthorRow(button.dataset.add).elements.itemTitle.focus();
+  }
+
+  authorForm.onsubmit = async event => {
+    event.preventDefault();
+    const profile = {};
+    for (const key of authorFields) {
+      profile[key] = authorForm.elements[key].value.trim();
+    }
+    for (const key of collections) {
+      const field = key === "projects" ? "url" : "description";
+      profile[key] = Array.from(document.getElementById(key).children, row => ({
+        title: row.elements.itemTitle.value.trim(),
+        [field]: row.elements[field].value.trim(),
+      }));
+    }
+    const output = authorForm.querySelector("output");
+    const save = event.submitter;
+    save.disabled = true;
+    output.textContent = "Đang lưu…";
+    try {
+      const { resp, data } = await adminFetch("/api/admin/author", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(profile),
+      });
+      output.textContent = resp.ok ? "Đã lưu hồ sơ." : resp.status === 422
+        ? "Kiểm tra nội dung, liên kết HTTP(S) và giới hạn 100 mục mỗi danh sách."
+        : authErrorMessage(resp.status, data);
+    } catch {
+      output.textContent = "Lỗi kết nối. Hãy thử lưu lại.";
+    } finally {
+      save.disabled = false;
+    }
+  };
+
   const ui = window.ViMindUI || {
     apiUrl: (path) => `${String(window.VIMIND_API_BASE || "").replace(/\/+$/, "")}${path}`,
     showToast: () => {},
@@ -641,6 +723,7 @@
       writeToken(token);
       el.tokenInput.value = "";
       showUnlockedView();
+      loadAuthor();
       renderInferenceConfig(data?.config || {});
       setAlert(el.infResult, "", "");
       await Promise.all([loadTraffic(), loadFeedback()]);
@@ -809,6 +892,10 @@
   function init() {
     if (!el.adminPanel) return;
     bindEvents();
+    if (location.hash === "#author") {
+      document.getElementById("author-editor").open = true;
+      setPanelOpen(true);
+    }
   }
 
   init();

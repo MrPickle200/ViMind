@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "vimind_chat_state_v1";
+  const STORAGE_KEY = ViMindTheme.key;
   const MAX_MESSAGE_CHARS = 4000;
   const MAX_FEEDBACK_COMMENT_CHARS = 1000;
   const CHAR_COUNTER_THRESHOLD = 3200;
@@ -17,7 +17,7 @@
   const apiUrl = (path) => `${API_BASE}${path}`;
 
   const DEFAULT_SETTINGS = {
-    theme: "dark",
+    theme: "light",
     lang: "en",
     temperature: 0.6,
     topP: 0.9,
@@ -223,7 +223,7 @@
   function sanitizeSettings(raw) {
     const src = raw && typeof raw === "object" ? raw : {};
     return {
-      theme: src.theme === "light" ? "light" : "dark",
+      theme: src.theme === "dark" ? "dark" : "light",
       lang: src.lang === "vi" ? "vi" : "en",
       temperature: Number.isFinite(Number(src.temperature)) ? Number(src.temperature) : DEFAULT_SETTINGS.temperature,
       topP: Number.isFinite(Number(src.topP)) ? Number(src.topP) : DEFAULT_SETTINGS.topP,
@@ -301,6 +301,7 @@
     const normalized = theme === "light" ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", normalized);
     state.settings.theme = normalized;
+    el.settingTheme.value = normalized;
   }
 
   function applyLanguage() {
@@ -1085,8 +1086,7 @@
     el.newChatBtn.addEventListener("click", startNewChat);
 
     el.themeToggleBtn.addEventListener("click", () => {
-      applyTheme(state.settings.theme === "dark" ? "light" : "dark");
-      saveState();
+      applyTheme(ViMindTheme.toggle());
     });
 
     el.openSettingsBtn.addEventListener("click", () => {
@@ -1187,11 +1187,53 @@
   function drawWelcomeWave() {
     const wave = document.querySelector(".hero-wave");
     if (!wave) return;
-    for (let i = 0; i < 32; i++) {
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    let visible = false;
+    function updateMotion() {
+      if (visible && !reducedMotion.matches) wave.unpauseAnimations();
+      else wave.pauseAnimations();
+    }
+
+    for (let i = 0; i < 22; i++) {
       const line = document.createElementNS(wave.namespaceURI, "path");
-      line.setAttribute("stroke", `hsl(${170 + i * 2.6} 85% 72%)`);
-      line.setAttribute("d", `M0 60 Q90 ${65 + i} 180 ${55 - i} T320 ${15 + i * 3} S460 ${130 - i * 5} 520 60 T640 60`);
-      wave.appendChild(line);
+      line.setAttribute("stroke", i === 11 ? "var(--accent)" : "currentColor");
+      const frames = Array.from({ length: 25 }, (_, frame) => {
+        const phase = frame * Math.PI / 12 + i * 0.12;
+        const left = 55 - i + 12 * Math.sin(phase);
+        const middle = 15 + i * 3 + 15 * Math.cos(phase);
+        const right = 130 - i * 5 + 18 * Math.sin(phase - 2);
+        return `M0 60 Q90 ${65 + i + 8 * Math.sin(phase)} 180 ${left} T320 ${middle} S460 ${right} 520 60 T640 60`;
+      });
+      line.setAttribute("d", frames[0]);
+      const motion = document.createElementNS(wave.namespaceURI, "animate");
+      motion.setAttribute("attributeName", "d");
+      motion.setAttribute("values", frames.join(";"));
+      motion.setAttribute("dur", "9s");
+      motion.setAttribute("repeatCount", "indefinite");
+      line.append(motion);
+      wave.append(line);
+    }
+    reducedMotion.addEventListener("change", updateMotion);
+    new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      updateMotion();
+    }).observe(wave);
+    updateMotion();
+  }
+
+  async function loadGitHubStars() {
+    const link = document.querySelector(".github-stars");
+    if (!link) return;
+    try {
+      const response = await fetch(`https://api.github.com/repos${link.pathname}`);
+      if (!response.ok) return;
+      const { stargazers_count: stars } = await response.json();
+      if (!Number.isInteger(stars) || stars < 0) return;
+      const count = link.querySelector("span");
+      count.textContent = `★ ${stars.toLocaleString()}`;
+      count.hidden = false;
+    } catch {
+      // The repository link still works when GitHub is unreachable.
     }
   }
 
@@ -1201,6 +1243,9 @@
       showToast,
       closeMobileSidebar,
     };
+    ViMindTheme.watch(theme => {
+      if (theme !== state.settings.theme) applyTheme(theme);
+    });
     drawWelcomeWave();
     applyTheme(state.settings.theme);
     bindEvents();
@@ -1209,6 +1254,7 @@
     updateStatusIndicators();
     renderModelDropdown();
     loadBackendMeta();
+    loadGitHubStars();
   }
 
   init();

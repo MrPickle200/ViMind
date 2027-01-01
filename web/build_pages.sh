@@ -49,6 +49,14 @@ app_js_injected = (
     f'<script src="/static/app.js?v={asset_hash("app.js")}"></script>'
 )
 
+about = dist_dir / "about"
+about.mkdir()
+author = (static_dir / "author.html").read_text(encoding="utf-8")
+author = author.replace('<script src="/static/author.js"></script>',
+    f'<script>window.VIMIND_API_BASE = {json.dumps(api_base)};</script>\n'
+    f'<script src="/static/author.js?v={asset_hash("author.js")}"></script>')
+(about / "index.html").write_text(author, encoding="utf-8")
+
 for name, targets in [
     ("index.html", [dist_dir / "index.html"]),
     ("admin.html", [dist_dir / "admin.html", dist_dir / "admin" / "index.html"]),

@@ -7,11 +7,12 @@ import hmac
 import json
 import os
 import sys
+import unicodedata
 import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 import uvicorn
@@ -20,7 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from openai import BadRequestError
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, HttpUrl, field_validator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -236,6 +237,59 @@ async def index() -> FileResponse:
 @app.get("/admin/", include_in_schema=False)
 async def admin_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "admin.html")
+
+
+@app.get("/about", include_in_schema=False)
+async def author_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "author.html")
+
+
+def _normalize_text(value):
+    return unicodedata.normalize("NFC", value.strip()) if isinstance(value, str) else value
+
+
+AuthorText = Annotated[str, BeforeValidator(_normalize_text), Field(min_length=1, max_length=200)]
+AUTHOR_PATH = Path(os.getenv("VIMIND_AUTHOR_PATH", WEB_DIR / "data" / "author.json"))
+
+
+class Project(BaseModel):
+    title: AuthorText
+    url: HttpUrl
+
+
+class Achievement(BaseModel):
+    title: AuthorText
+    description: Annotated[str, BeforeValidator(_normalize_text), Field(min_length=1, max_length=4000)]
+
+
+class AuthorProfile(BaseModel):
+    title: AuthorText
+    name: AuthorText
+    location: AuthorText
+    bio: Annotated[str, BeforeValidator(_normalize_text), Field(min_length=1, max_length=8000)]
+    github: HttpUrl
+    cv: HttpUrl | Literal[""] = ""
+    projects: list[Project] = Field(max_length=100)
+    achievements: list[Achievement] = Field(max_length=100)
+
+
+@app.get("/api/author")
+def read_author() -> AuthorProfile:
+    path = AUTHOR_PATH if AUTHOR_PATH.exists() else STATIC_DIR / "author.json"
+    return AuthorProfile.model_validate_json(path.read_bytes())
+
+
+@app.put("/api/admin/author")
+def save_author(profile: AuthorProfile, authorization: str | None = Header(default=None)) -> AuthorProfile:
+    _require_admin(authorization)
+    AUTHOR_PATH.parent.mkdir(parents=True, exist_ok=True)
+    temp = AUTHOR_PATH.with_suffix(f".{uuid.uuid4().hex}.tmp")
+    try:
+        temp.write_text(profile.model_dump_json(indent=2), encoding="utf-8")
+        temp.replace(AUTHOR_PATH)
+    finally:
+        temp.unlink(missing_ok=True)
+    return profile
 
 
 @app.get("/api/health")

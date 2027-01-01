@@ -1,13 +1,11 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ViMind — Admin Console</title>
   <link rel="icon" type="image/png" href="/assets/icon.png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="/static/theme.js"></script>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body data-page="admin">
@@ -67,6 +65,10 @@
       <div class="sidebar-spacer"></div>
 
       <div class="sidebar-footer">
+        <a class="sidebar-action-btn" href="/about">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a7 7 0 0 1 7-6h2a7 7 0 0 1 7 6v2"/></svg>
+          About author
+        </a>
         <button id="open-settings-btn" class="sidebar-action-btn" type="button">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
@@ -256,11 +258,38 @@
 
           <!-- Authenticated Dashboard -->
           <div id="admin-dashboard" class="admin-dashboard hidden">
+            <details class="admin-card" id="author-editor">
+              <summary>About author · Chỉnh sửa hồ sơ</summary>
+              <p role="status" id="author-status"></p>
+              <form id="author-form" class="admin-form hidden">
+                <div class="form-row-2">
+                  <label class="form-field">Tên tác giả<input name="name" maxlength="200" required></label>
+                  <label class="form-field">Tiêu đề<input name="title" maxlength="200" required></label>
+                </div>
+                <label class="form-field">Địa điểm<input name="location" maxlength="200" required></label>
+                <label class="form-field">Giới thiệu<textarea name="bio" rows="4" maxlength="8000" required></textarea></label>
+                <div class="form-row-2">
+                  <label class="form-field">GitHub<input type="url" name="github" required></label>
+                  <label class="form-field">Liên kết CV (tùy chọn)<input type="url" name="cv"></label>
+                </div>
+                <h3>Sản phẩm</h3>
+                <div id="projects" class="admin-form"></div>
+                <button type="button" class="btn-secondary" data-add="projects">+ Thêm sản phẩm</button>
+                <h3>Thành tựu</h3>
+                <div id="achievements" class="admin-form"></div>
+                <button type="button" class="btn-secondary" data-add="achievements">+ Thêm thành tựu</button>
+                <div class="admin-card-actions">
+                  <a href="/about" target="_blank" rel="noopener">Xem trang công khai ↗</a>
+                  <button class="btn-primary" type="submit">Lưu hồ sơ</button>
+                </div>
+                <output aria-live="polite"></output>
+              </form>
+            </details>
             <!-- Inference Server Card -->
-            <div id="admin-inference-card" class="admin-card">
+            <details id="admin-inference-card" class="admin-card">
+              <summary>Inference Server</summary>
               <div class="admin-card-header">
                 <div>
-                  <h2>Inference Server</h2>
                   <p class="admin-card-desc">Controls the active upstream backend used for <span class="mono">/api/chat/completions</span>.</p>
                 </div>
                 <span id="admin-inference-mode-badge" class="admin-status-badge muted">MOCK</span>
@@ -311,13 +340,13 @@
               </form>
 
               <div id="admin-inf-result" class="admin-alert hidden" role="status"></div>
-            </div>
+            </details>
 
             <!-- User Traffic Card -->
-            <div id="admin-traffic-card" class="admin-card">
+            <details id="admin-traffic-card" class="admin-card">
+              <summary>User Traffic</summary>
               <div class="admin-card-header">
                 <div>
-                  <h2>User Traffic</h2>
                   <p class="admin-card-desc">Edge analytics and database turn activity.</p>
                 </div>
                 <div class="admin-toolbar">
@@ -409,13 +438,13 @@
                   </table>
                 </div>
               </div>
-            </div>
+            </details>
 
             <!-- RLHF Feedback Card -->
-            <div id="admin-feedback-card" class="admin-card">
+            <details id="admin-feedback-card" class="admin-card">
+              <summary>RLHF Feedback</summary>
               <div class="admin-card-header">
                 <div>
-                  <h2>RLHF Feedback</h2>
                   <p class="admin-card-desc">User ratings and qualitative notes collected on model responses.</p>
                 </div>
                 <div class="admin-toolbar">
@@ -471,7 +500,7 @@
                   </tbody>
                 </table>
               </div>
-            </div>
+            </details>
           </div>
         </div>
       </section>

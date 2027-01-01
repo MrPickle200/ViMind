@@ -1,0 +1,61 @@
+html[data-theme="light"] {
+  --accent: #922f1c;
+  --bg-sidebar: #f3efe5;
+  --bg-main: #faf8f1;
+  --bg-surface: #fffdf7;
+  --bg-surface-hover: #ede8db;
+  --text-primary: #201e19;
+  --text-secondary: #504a40;
+  --text-muted: #6f675b;
+  --border-subtle: #d4cdbf;
+  --border-strong: #918779;
+}
+
+html[data-theme="dark"] {
+  --bg-sidebar: #1b1916;
+  --bg-main: #22201c;
+  --bg-surface: #2a2722;
+  --bg-surface-hover: #39352e;
+  --text-primary: #faf8f1;
+  --text-secondary: #d9d2c4;
+  --text-muted: #bcb19f;
+  --border-subtle: #50493f;
+  --border-strong: #8b8070;
+  --accent: #f4a088;
+  --accent-hover: #ffd0bf;
+  --accent-soft: #f4a08819;
+  --green: #88c49c;
+  --amber: #f5c776;
+  --danger: #ff9185;
+}
+
+.github-stars,
+.theme-toggle-pill {
+  height: 34px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-pill);
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: var(--pill-shadow);
+  backdrop-filter: blur(8px);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.github-stars:hover,
+.theme-toggle-pill:hover {
+  background: var(--bg-pill-hover);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+html[data-theme="dark"] .theme-toggle-pill .icon-moon {
+  display: none;
+}
+
+html[data-theme="light"] .theme-toggle-pill .icon-sun {
+  display: none;
+}

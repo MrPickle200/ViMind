@@ -1,0 +1,32 @@
+{
+  "title": "Creator of ViMind",
+  "name": "MrPickle200",
+  "location": "Vietnam",
+  "bio": "I wanted to find out what a language model could learn on a limited computing budget. I trained ViMind from scratch on T4 GPUs and tested it on my laptop.",
+  "github": "https://github.com/MrPickle200",
+  "cv": "",
+  "projects": [
+    {
+      "title": "ViMind source code",
+      "url": "https://github.com/MrPickle200/ViMind"
+    },
+    {
+      "title": "ViMind 176M model weights",
+      "url": "https://huggingface.co/MrPickle191/vimind"
+    },
+    {
+      "title": "Technical report",
+      "url": "https://www.alphaxiv.org/abs/2612.vimind-language-model-commodity-hardware"
+    }
+  ],
+  "achievements": [
+    {
+      "title": "176 million parameters",
+      "description": "I trained ViMind in three stages, starting with pretraining, followed by continued pretraining and supervised fine-tuning."
+    },
+    {
+      "title": "Model evaluation",
+      "description": "I published benchmark results using lm-evaluation-harness."
+    }
+  ]
+}
