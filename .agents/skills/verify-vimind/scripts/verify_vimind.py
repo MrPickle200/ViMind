@@ -95,6 +95,7 @@ def cmd_launch(args: argparse.Namespace) -> int:
         shutil.copy2(source, web)
     for folder in ("static", "assets"):
         shutil.copytree(REPO_ROOT / "web" / folder, web / folder, dirs_exist_ok=True)
+    env["VIMIND_AUTHOR_PATH"] = str(web / "data" / "author.json")
     env["PYTHONPATH"] = str(sdir)
     log_fh = log_path.open("w", encoding="utf-8")
     proc = subprocess.Popen(
@@ -247,6 +248,19 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
     )
     cors_ok = h.headers.get("access-control-allow-origin") == "https://vimind.tech"
     cors_untrusted_blocked = "access-control-allow-origin" not in {k.lower() for k in h_untrusted.headers}
+    cors_preflight = httpx.options(
+        f"{base_url}/api/feedback/probe",
+        headers={
+            "Origin": "https://vimind.tech",
+            "Access-Control-Request-Method": "DELETE",
+        },
+        timeout=5.0,
+    )
+    cors_delete_preflight_ok = (
+        cors_preflight.status_code == 200
+        and cors_preflight.headers.get("access-control-allow-origin") == "https://vimind.tech"
+        and "DELETE" in cors_preflight.headers.get("access-control-allow-methods", "")
+    )
     models_post_405 = httpx.post(f"{base_url}/api/models", timeout=5.0).status_code == 405
     passed = (
         h.status_code == 200
@@ -254,6 +268,7 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and no_secret_leak
         and cors_ok
         and cors_untrusted_blocked
+        and cors_delete_preflight_ok
         and m.status_code == 200
         and {"vimind-176m", "vimind-176m-pretrain"}.issubset(model_ids)
         and models_post_405
@@ -266,6 +281,7 @@ def _drive_health_and_models(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "no_secret_leak": no_secret_leak,
         "cors_origin": h.headers.get("access-control-allow-origin"),
         "cors_untrusted_blocked": cors_untrusted_blocked,
+        "cors_delete_preflight_ok": cors_delete_preflight_ok,
         "models_post_405": models_post_405,
         "health": h_body,
         "models_status": m.status_code,
@@ -311,6 +327,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
     full_reply = "".join(deltas)
     english_reply_ok = "Let's solve this linear equation step by step:" in full_reply and "x = 5" in full_reply
     session_id_echoed = bool(metas and metas[0].get("session_id") == test_session_id)
+    message_id_present = bool(metas and isinstance(metas[0].get("message_id"), str) and metas[0]["message_id"].strip())
 
     # Also verify Vietnamese prompt still returns Vietnamese mock reply
     vi_session_id = f"verify-sse-vi-{int(time.time())}"
@@ -328,7 +345,12 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
     vietnamese_reply_ok = (
         vi_status == 200
         and vi_saw_done
-        and bool(vi_metas and vi_metas[0].get("backend") == "mock" and vi_metas[0].get("session_id") == vi_session_id)
+        and bool(
+            vi_metas
+            and vi_metas[0].get("backend") == "mock"
+            and vi_metas[0].get("session_id") == vi_session_id
+            and vi_metas[0].get("message_id")
+        )
         and "Cùng giải phương trình bậc nhất từng bước nhé:" in vi_reply
         and "x = 5" in vi_reply
     )
@@ -356,6 +378,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and boundary_events[-1].get("type") == "meta"
         and boundary_events[-1].get("backend") == "mock"
         and bool(boundary_events[-1].get("session_id"))
+        and bool(boundary_events[-1].get("message_id"))
     )
     (ev_dir / "mock-chat-sse.vi.txt").write_text(vi_raw_sse, encoding="utf-8")
     (ev_dir / "mock-chat-sse.boundary.txt").write_text(boundary_sse, encoding="utf-8")
@@ -399,6 +422,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and len(metas) == 1
         and client_override_ignored
         and session_id_echoed
+        and message_id_present
         and saw_done
         and english_reply_ok
         and vietnamese_reply_ok
@@ -419,6 +443,7 @@ def _drive_mock_chat_sse(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "meta": metas[0] if metas else None,
         "saw_done": saw_done,
         "session_id_echoed": session_id_echoed,
+        "message_id_present": message_id_present,
         "client_override_ignored": client_override_ignored,
         "english_reply_ok": english_reply_ok,
         "vietnamese_reply_ok": vietnamese_reply_ok,
@@ -548,6 +573,33 @@ def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, 
     traffic_body = traffic_resp.json() if traffic_resp.status_code == 200 else {}
     storage = traffic_body.get("storage", {})
     cf = traffic_body.get("cloudflare", {})
+    feedback_unauth = httpx.get(f"{base_url}/api/admin/feedback?days=7", timeout=5.0)
+    feedback_wrong = httpx.get(
+        f"{base_url}/api/admin/feedback?days=7",
+        headers={"Authorization": "Bearer wrong-token"},
+        timeout=5.0,
+    )
+    export_unauth = httpx.get(f"{base_url}/api/admin/feedback/export?days=30", timeout=5.0)
+    export_wrong = httpx.get(
+        f"{base_url}/api/admin/feedback/export?days=30",
+        headers={"Authorization": "Bearer wrong-token"},
+        timeout=5.0,
+    )
+    feedback_authed = httpx.get(f"{base_url}/api/admin/feedback?days=7&rating=all", headers=auth_hdr, timeout=5.0)
+    feedback_body = feedback_authed.json().get("feedback", {}) if feedback_authed.status_code == 200 else {}
+    export_authed = httpx.get(f"{base_url}/api/admin/feedback/export?days=30", headers=auth_hdr, timeout=5.0)
+    feedback_admin_ok = (
+        feedback_unauth.status_code == 401
+        and feedback_wrong.status_code == 403
+        and export_unauth.status_code == 401
+        and export_wrong.status_code == 403
+        and feedback_authed.status_code == 200
+        and feedback_body.get("backend") == "sqlite"
+        and isinstance(feedback_body.get("recent_feedback"), list)
+        and export_authed.status_code == 200
+        and "application/x-ndjson" in export_authed.headers.get("content-type", "")
+    )
+    recent_turns = storage.get("recent_turns") if isinstance(storage.get("recent_turns"), list) else []
     traffic_ok = (
         traffic_resp.status_code == 200
         and traffic_body.get("ok") is True
@@ -555,6 +607,7 @@ def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, 
         and isinstance(storage.get("total_sessions"), int)
         and isinstance(storage.get("total_messages"), int)
         and isinstance(storage.get("recent_turns"), list)
+        and all("rating" in turn for turn in recent_turns)
         and cf.get("configured") is False
     )
 
@@ -576,6 +629,7 @@ def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, 
         and key_lifecycle_ok
         and admin_log_ok
         and traffic_ok
+        and feedback_admin_ok
         and empty_llama.status_code == 400
         and ssrf_metadata.status_code == 400
         and ssrf_loopback.status_code == 400
@@ -601,6 +655,7 @@ def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, 
         "key_lifecycle_ok": key_lifecycle_ok,
         "admin_log_ok": admin_log_ok,
         "traffic_ok": traffic_ok,
+        "feedback_admin_ok": feedback_admin_ok,
         "traffic_storage_backend": storage.get("backend"),
         "traffic_cloudflare_configured": cf.get("configured"),
         "empty_llama_status": empty_llama.status_code,
@@ -611,6 +666,193 @@ def _drive_admin_inference(base_url: str, ev_dir: Path, web: Path) -> dict[str, 
         "ssrf_gce_status": ssrf_gce.status_code,
     }
     _write_json(ev_dir / "admin-inference.json", record)
+    return record
+
+
+def _drive_rlhf_feedback(base_url: str, ev_dir: Path) -> dict[str, Any]:
+    auth_hdr = {"Authorization": f"Bearer {VERIFY_ADMIN_TOKEN}"}
+    sid = f"verify-rlhf-{int(time.time())}"
+    prompt = "Explain Python list comprehensions briefly."
+    status, _, raw_sse = _stream_sse_post(
+        base_url,
+        {"messages": [{"role": "user", "content": prompt}], "model": "vimind-176m", "session_id": sid},
+    )
+    events, saw_done = _parse_sse(raw_sse)
+    metas = [e for e in events if e.get("type") == "meta"]
+    msg_id = str(metas[0].get("message_id") or "") if metas else ""
+    sse_message_id_ok = status == 200 and saw_done and bool(msg_id) and metas[0].get("session_id") == sid
+
+    create_resp = httpx.put(
+        f"{base_url}/api/feedback",
+        json={"message_id": msg_id, "session_id": sid, "rating": 1, "model": "spoofed", "backend": "llama"},
+        timeout=5.0,
+    )
+    created = create_resp.json().get("feedback", {}) if create_resp.status_code == 200 else {}
+    upsert_create_ok = create_resp.status_code == 200 and created.get("rating") == 1
+    spoof_ignored_ok = created.get("model") == "vimind-176m" and created.get("backend") == "mock"
+
+    time.sleep(0.02)
+    update_resp = httpx.put(
+        f"{base_url}/api/feedback",
+        json={
+            "message_id": msg_id,
+            "session_id": sid,
+            "rating": -1,
+            "reason": "incomplete",
+            "comment": "  Needs an example  ",
+            "model": "spoofed-2",
+            "backend": "error",
+        },
+        timeout=5.0,
+    )
+    updated = update_resp.json().get("feedback", {}) if update_resp.status_code == 200 else {}
+    upsert_update_idempotent_ok = (
+        update_resp.status_code == 200
+        and updated.get("rating") == -1
+        and updated.get("reason") == "incomplete"
+        and updated.get("comment") == "Needs an example"
+        and updated.get("created_at") == created.get("created_at")
+        and updated.get("updated_at", "") >= created.get("updated_at", "")
+    )
+    spoof_ignored_ok = spoof_ignored_ok and updated.get("model") == "vimind-176m" and updated.get("backend") == "mock"
+
+    not_found_missing = httpx.put(
+        f"{base_url}/api/feedback",
+        json={"message_id": "missing-id", "session_id": sid, "rating": 1},
+        timeout=5.0,
+    ).status_code
+    not_found_wrong_session = httpx.put(
+        f"{base_url}/api/feedback",
+        json={"message_id": msg_id, "session_id": "wrong-session", "rating": 1},
+        timeout=5.0,
+    ).status_code
+    not_found_404_ok = not_found_missing == 404 and not_found_wrong_session == 404
+
+    val_codes = [
+        httpx.put(
+            f"{base_url}/api/feedback",
+            json={"message_id": msg_id, "session_id": sid, "rating": 0},
+            timeout=5.0,
+        ).status_code,
+        httpx.put(
+            f"{base_url}/api/feedback",
+            json={"message_id": msg_id, "session_id": sid, "rating": -1, "reason": "invalid"},
+            timeout=5.0,
+        ).status_code,
+        httpx.put(
+            f"{base_url}/api/feedback",
+            json={"message_id": "  ", "session_id": sid, "rating": 1},
+            timeout=5.0,
+        ).status_code,
+        httpx.put(
+            f"{base_url}/api/feedback",
+            json={"message_id": msg_id, "session_id": sid, "rating": -1, "comment": "x" * 1001},
+            timeout=5.0,
+        ).status_code,
+    ]
+    validation_422_ok = all(code == 422 for code in val_codes)
+
+    unauth_fb = httpx.get(f"{base_url}/api/admin/feedback", timeout=5.0).status_code
+    wrong_fb = httpx.get(f"{base_url}/api/admin/feedback", headers={"Authorization": "Bearer wrong"}, timeout=5.0).status_code
+    unauth_exp = httpx.get(f"{base_url}/api/admin/feedback/export", timeout=5.0).status_code
+    admin_auth_ok = unauth_fb == 401 and wrong_fb == 403 and unauth_exp == 401
+
+    sum_all = httpx.get(f"{base_url}/api/admin/feedback?days=7&rating=all", headers=auth_hdr, timeout=5.0)
+    sum_all_fb = sum_all.json().get("feedback", {}) if sum_all.status_code == 200 else {}
+    sum_pos = httpx.get(f"{base_url}/api/admin/feedback?days=7&rating=positive", headers=auth_hdr, timeout=5.0)
+    sum_pos_fb = sum_pos.json().get("feedback", {}) if sum_pos.status_code == 200 else {}
+    sum_neg = httpx.get(f"{base_url}/api/admin/feedback?days=7&rating=negative", headers=auth_hdr, timeout=5.0)
+    sum_neg_fb = sum_neg.json().get("feedback", {}) if sum_neg.status_code == 200 else {}
+    matching_items = [item for item in sum_all_fb.get("recent_feedback", []) if item.get("message_id") == msg_id]
+    admin_summary_ok = (
+        sum_all.status_code == 200
+        and sum_all_fb.get("backend") == "sqlite"
+        and bool(matching_items)
+        and matching_items[0].get("user_preview") == prompt
+        and matching_items[0].get("comment") == "Needs an example"
+        and sum_all_fb.get("by_reason", {}).get("incomplete", 0) >= 1
+    )
+    admin_filter_ok = (
+        sum_pos.status_code == 200
+        and sum_neg.status_code == 200
+        and all(item.get("message_id") != msg_id for item in sum_pos_fb.get("recent_feedback", []))
+        and any(item.get("message_id") == msg_id for item in sum_neg_fb.get("recent_feedback", []))
+    )
+
+    exp_resp = httpx.get(f"{base_url}/api/admin/feedback/export?days=30&rating=negative", headers=auth_hdr, timeout=5.0)
+    (ev_dir / "rlhf-feedback.jsonl").write_text(exp_resp.text, encoding="utf-8")
+    exp_rows = [json.loads(line) for line in exp_resp.text.splitlines() if line.strip()]
+    exp_match = [row for row in exp_rows if row.get("message_id") == msg_id]
+    export_jsonl_ok = (
+        exp_resp.status_code == 200
+        and "application/x-ndjson" in exp_resp.headers.get("content-type", "")
+        and "vimind-rlhf-feedback.jsonl" in exp_resp.headers.get("content-disposition", "")
+        and bool(exp_match)
+        and exp_match[0].get("prompt") == prompt
+        and bool(exp_match[0].get("response"))
+        and exp_match[0].get("rating") == -1
+        and exp_match[0].get("reason") == "incomplete"
+        and exp_match[0].get("comment") == "Needs an example"
+    )
+
+    traffic_resp = httpx.get(f"{base_url}/api/admin/traffic?days=7", headers=auth_hdr, timeout=5.0)
+    turns = traffic_resp.json().get("storage", {}).get("recent_turns", []) if traffic_resp.status_code == 200 else []
+    target_turn = [t for t in turns if t.get("id") == msg_id]
+    traffic_rating_ok = bool(target_turn) and target_turn[0].get("rating") == -1
+
+    del_mismatch = httpx.delete(
+        f"{base_url}/api/feedback/{msg_id}",
+        params={"session_id": "wrong-session"},
+        timeout=5.0,
+    ).status_code
+    del_ok = httpx.delete(
+        f"{base_url}/api/feedback/{msg_id}",
+        params={"session_id": sid},
+        timeout=5.0,
+    )
+    del_repeat = httpx.delete(
+        f"{base_url}/api/feedback/{msg_id}",
+        params={"session_id": sid},
+        timeout=5.0,
+    ).status_code
+    delete_lifecycle_ok = (
+        del_mismatch == 404
+        and del_ok.status_code == 200
+        and del_ok.json() == {"ok": True, "deleted": True}
+        and del_repeat == 404
+    )
+
+    passed = all([
+        sse_message_id_ok,
+        upsert_create_ok,
+        upsert_update_idempotent_ok,
+        spoof_ignored_ok,
+        not_found_404_ok,
+        validation_422_ok,
+        admin_auth_ok,
+        admin_summary_ok,
+        admin_filter_ok,
+        export_jsonl_ok,
+        traffic_rating_ok,
+        delete_lifecycle_ok,
+    ])
+    record = {
+        "feature": "rlhf-feedback",
+        "ok": passed,
+        "sse_message_id_ok": sse_message_id_ok,
+        "upsert_create_ok": upsert_create_ok,
+        "upsert_update_idempotent_ok": upsert_update_idempotent_ok,
+        "spoof_ignored_ok": spoof_ignored_ok,
+        "not_found_404_ok": not_found_404_ok,
+        "validation_422_ok": validation_422_ok,
+        "admin_auth_ok": admin_auth_ok,
+        "admin_summary_ok": admin_summary_ok,
+        "admin_filter_ok": admin_filter_ok,
+        "export_jsonl_ok": export_jsonl_ok,
+        "traffic_rating_ok": traffic_rating_ok,
+        "delete_lifecycle_ok": delete_lifecycle_ok,
+    }
+    _write_json(ev_dir / "rlhf-feedback.json", record)
     return record
 
 
@@ -626,11 +868,11 @@ def _pages_build() -> dict[str, bool]:
         dist = root / "dist"
         headers = (dist / "_headers").read_text()
         checks = {}
-        for path in ("index.html", "admin.html", "admin/index.html"):
+        for path in ("index.html", "admin.html", "admin/index.html", "about/index.html"):
             html = (dist / path).read_text()
             injection = html.find(f'window.VIMIND_API_BASE = "{api}"')
-            checks[path] = 0 <= injection < html.find("/static/app.js")
-            assets = ["app.js", "styles.css"]
+            assets = ["author.js"] if path.startswith("about") else ["app.js", "styles.css"]
+            checks[path] = 0 <= injection < html.find(f"/static/{assets[0]}")
             if path.startswith("admin"):
                 assets.append("admin.js")
             for asset in assets:
@@ -648,7 +890,7 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "/": (
             "text/html",
             [
-                '<html lang="en" data-theme="dark">',
+                '<html lang="en" data-theme="light">',
                 "What would you like to ask today?",
                 "chat-input",
                 "send-btn",
@@ -666,18 +908,46 @@ def _drive_static_assets(base_url: str, ev_dir: Path) -> dict[str, Any]:
                 "admin-inf-start-btn",
                 "admin-traffic-card",
                 "admin-recent-turns-body",
+                "<th>Rating</th>",
+                "admin-feedback-card",
+                "admin-feedback-rating",
+                "admin-feedback-export-btn",
+                "admin-feedback-body",
                 "/static/admin.js",
             ],
         ),
         "/static/app.js": (
             "javascript",
-            ["vimind_chat_state_v1", "/api/chat/completions", "streamAssistantReply", "VIMIND_API_BASE", "session_id"],
+            [
+                "ViMindTheme",
+                "/api/chat/completions",
+                "streamAssistantReply",
+                "VIMIND_API_BASE",
+                "session_id",
+                "/api/feedback",
+                "feedback-panel",
+                "feedback-btn",
+                "data-feedback",
+            ],
         ),
         "/static/admin.js": (
             "javascript",
-            ["/api/admin/inference/start", "/api/admin/traffic", "vimind_admin_token"],
+            [
+                "/api/admin/inference/start",
+                "/api/admin/traffic",
+                "/api/admin/feedback",
+                "/api/admin/feedback/export",
+                "rating-badge",
+                "vimind_admin_token",
+            ],
         ),
-        "/static/styles.css": ("text/css", []),
+        "/about": ("text/html", ["author.js", "author.css", "theme.js", "surface"]),
+        "/static/theme.js": ("javascript", ["vimind_chat_state_v1"]),
+        "/static/theme.css": ("text/css", ["--bg-main"]),
+        "/static/author.js": ("javascript", ["/api/author"]),
+        "/static/author.css": ("text/css", ["theme.css"]),
+        "/static/styles.css": ("text/css", ["theme.css"]),
+        "/assets/demo.gif": ("image/gif", []),
         "/assets/icon.png": ("image/png", []),
     }
     targets["/admin/"] = targets["/admin"]
@@ -754,13 +1024,18 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
-        context = browser.new_context(viewport={"width": 1280, "height": 800})
+        context = browser.new_context(viewport={"width": 1280, "height": 800}, accept_downloads=True)
         page = context.new_page()
         page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
         page.on("pageerror", lambda err: page_errors.append(str(err)))
 
+        context.route("https://api.github.com/repos/MrPickle200/ViMind",
+                      lambda route: route.fulfill(json={"stargazers_count": 0}))
         page.goto(base_url, wait_until="networkidle", timeout=15000)
         page.locator("#welcome-view").wait_for(state="visible", timeout=5000)
+        stars = page.locator('a.github-stars[href="https://github.com/MrPickle200/ViMind"]')
+        stars.filter(has_text="★ 0").wait_for(timeout=5000)
+        page.wait_for_function("() => document.querySelector('.hero-wave').getCurrentTime() > 0.1")
         initial_lang = page.evaluate("document.documentElement.lang")
         welcome_text = page.locator(".hero-title").inner_text().strip()
         initial_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
@@ -776,15 +1051,15 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         ]
         removed_absent = all(page.locator(sel).count() == 0 for sel in removed_selectors)
 
-        shot_dark = ev_dir / "ui-welcome-dark.png"
-        page.screenshot(path=str(shot_dark), full_page=False)
-        screenshots["welcome_dark"] = str(shot_dark)
-
-        page.locator("#theme-toggle-btn").click()
-        toggled_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
         shot_light = ev_dir / "ui-welcome-light.png"
         page.screenshot(path=str(shot_light), full_page=False)
         screenshots["welcome_light"] = str(shot_light)
+
+        page.locator("#theme-toggle-btn").click()
+        toggled_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
+        shot_dark = ev_dir / "ui-welcome-dark.png"
+        page.screenshot(path=str(shot_dark), full_page=False)
+        screenshots["welcome_dark"] = str(shot_dark)
         page.locator("#theme-toggle-btn").click()
         restored_theme = page.evaluate("document.documentElement.getAttribute('data-theme')")
 
@@ -819,6 +1094,38 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.screenshot(path=str(shot_chat), full_page=False)
         screenshots["chat_streamed"] = str(shot_chat)
 
+        up_btn = page.locator('.msg-row.assistant [data-feedback="up"]').first
+        down_btn = page.locator('.msg-row.assistant [data-feedback="down"]').first
+        with page.expect_response(lambda r: r.url.endswith("/api/feedback") and r.request.method == "PUT") as fb_up:
+            up_btn.click()
+        fb_up_ok = fb_up.value.status == 200
+        page.wait_for_function(
+            "() => document.querySelector('[data-feedback=\"up\"]')?.getAttribute('aria-pressed') === 'true'",
+            timeout=5000,
+        )
+        with page.expect_response(lambda r: "/api/feedback/" in r.url and r.request.method == "DELETE") as fb_del:
+            up_btn.click()
+        fb_del_ok = fb_del.value.status == 200
+        page.wait_for_function(
+            "() => document.querySelector('[data-feedback=\"up\"]')?.getAttribute('aria-pressed') === 'false'",
+            timeout=5000,
+        )
+        with page.expect_response(lambda r: r.url.endswith("/api/feedback") and r.request.method == "PUT") as fb_down:
+            down_btn.click()
+        fb_down_ok = fb_down.value.status == 200
+        page.locator(".feedback-panel").wait_for(state="visible", timeout=5000)
+        feedback_comment = "Verify RLHF note"
+        page.locator('.feedback-reason-chip[data-reason="incorrect"]').click()
+        page.locator(".feedback-comment-input").fill(feedback_comment)
+        shot_fb = ev_dir / "ui-feedback-panel.png"
+        page.screenshot(path=str(shot_fb), full_page=False)
+        screenshots["feedback_panel"] = str(shot_fb)
+        with page.expect_response(lambda r: r.url.endswith("/api/feedback") and r.request.method == "PUT") as fb_submit:
+            page.locator(".feedback-panel .btn-primary").click()
+        fb_submit_ok = fb_submit.value.status == 200
+        page.locator(".feedback-panel").wait_for(state="detached", timeout=5000)
+        feedback_ui_ok = fb_up_ok and fb_del_ok and fb_down_ok and fb_submit_ok
+
         page.locator("#open-settings-btn").click()
         page.locator("#settings-modal").wait_for(state="visible", timeout=5000)
         settings_text = page.locator("#settings-modal").inner_text().lower()
@@ -830,14 +1137,16 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         shot_modal = ev_dir / "ui-settings-modal.png"
         page.screenshot(path=str(shot_modal), full_page=False)
         screenshots["settings_modal"] = str(shot_modal)
-        page.locator("[data-close-modal='settings-modal']").click()
+        before_save = page.evaluate("JSON.parse(localStorage.getItem('vimind_chat_state_v1'))")
+        page.locator("#save-settings-btn").click()
 
         # Verify localStorage stores only { settings, selectedModel } and reload resets to #welcome-view
         raw_state = page.evaluate("localStorage.getItem('vimind_chat_state_v1')")
         parsed_state = json.loads(raw_state) if raw_state else {}
         settings_obj = parsed_state.get("settings") if isinstance(parsed_state.get("settings"), dict) else {}
         storage_minimal_ok = (
-            bool(raw_state)
+            before_save == {"settings": {"theme": "light"}}
+            and bool(raw_state)
             and set(parsed_state.keys()) == {"settings", "selectedModel"}
             and settings_obj.get("lang") == "en"
             and "serverUrl" not in settings_obj
@@ -869,6 +1178,8 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
             }""",
             timeout=10000,
         )
+        for card in ("admin-inference-card", "admin-traffic-card", "admin-feedback-card"):
+            page.locator(f"details#{card}:not([open]) > summary").click(timeout=5000)
         admin_mode_val = page.locator("#admin-inf-mode").input_value()
         admin_db_badge = page.locator("#admin-db-backend-badge").inner_text().strip()
         admin_cf_badge = page.locator("#admin-cf-badge").inner_text().strip()
@@ -880,9 +1191,52 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
             and admin_db_badge == "SQLITE"
             and admin_cf_badge.upper() == "NOT CONFIGURED"
             and "Solve 3x + 7 = 22 step by step." in recent_turns_text
+            and "👎 -1" in recent_turns_text
             and admin_token_in_session
             and admin_token_not_in_local
         )
+        page.wait_for_function(
+            "() => document.querySelector('#fb-total')?.textContent !== '—'",
+            timeout=10000,
+        )
+        fb_total_text = page.locator("#fb-total").inner_text().strip()
+        fb_neg_text = page.locator("#fb-negative").inner_text().strip()
+        fb_reasons_text = page.locator("#admin-feedback-reasons").inner_text().lower()
+        fb_body_initial = page.locator("#admin-feedback-body").inner_text()
+        page.locator("#admin-feedback-rating").select_option("positive")
+        page.wait_for_function(
+            "() => !document.querySelector('#admin-feedback-body')?.innerText.includes('Verify RLHF note')",
+            timeout=5000,
+        )
+        page.locator("#admin-feedback-rating").select_option("negative")
+        page.wait_for_function(
+            "() => document.querySelector('#admin-feedback-body')?.innerText.includes('Verify RLHF note')",
+            timeout=5000,
+        )
+        with page.expect_download(timeout=10000) as dl_info:
+            page.locator("#admin-feedback-export-btn").click()
+        dl = dl_info.value
+        dl_path = ev_dir / dl.suggested_filename
+        dl.save_as(str(dl_path))
+        dl_rows = [json.loads(line) for line in dl_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        admin_feedback_ok = (
+            int(fb_total_text.replace(",", "")) >= 1
+            and int(fb_neg_text.replace(",", "")) >= 1
+            and "incorrect" in fb_reasons_text
+            and feedback_comment in fb_body_initial
+            and dl.suggested_filename == "vimind-rlhf-feedback.jsonl"
+            and any(
+                row.get("rating") == -1
+                and row.get("reason") == "incorrect"
+                and row.get("comment") == feedback_comment
+                for row in dl_rows
+            )
+        )
+        page.locator("#admin-feedback-card").scroll_into_view_if_needed()
+        shot_admin_fb = ev_dir / "ui-admin-feedback.png"
+        page.screenshot(path=str(shot_admin_fb), full_page=False)
+        screenshots["admin_feedback"] = str(shot_admin_fb)
+        page.locator("#admin-inf-start-btn").scroll_into_view_if_needed()
         start_button = page.locator("#admin-inf-start-btn")
         start_requests = []
 
@@ -904,15 +1258,46 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         page.screenshot(path=str(shot_admin), full_page=False)
         screenshots["admin_console"] = str(shot_admin)
 
+        page.locator("#author-editor > summary").click()
+        profile = context.request.get(base_url + "/api/author").json()
+        unauthorized = httpx.put(base_url + "/api/admin/author", json=profile)
+        author = context.new_page()
+        author.goto(base_url)
+        author.locator('a[href="/about"]').click()
+        author.locator("#links").wait_for(timeout=5000)
+        author.locator("#theme-toggle-btn").click()
+        page.wait_for_selector('html[data-theme="dark"]', timeout=5000)
+        author.locator("#theme-toggle-btn").click()
+        page.wait_for_selector('html[data-theme="light"]', timeout=5000)
+        editor = page.locator("#author-form")
+        try:
+            editor.locator('[name="title"]').fill("ViMind demo")
+            editor.locator('[data-add="achievements"]').click()
+            row = editor.locator("#achievements fieldset").last
+            row.locator("input").fill("Demo milestone")
+            row.locator("textarea").fill("Published results")
+            editor.locator('[type="submit"]').click()
+            editor.locator("output").filter(has_text="Đã lưu").wait_for(timeout=5000)
+            author.reload()
+            author.locator("#title").filter(has_text="ViMind demo").wait_for(timeout=5000)
+            author.locator(".results strong").filter(has_text="Demo milestone").wait_for(timeout=5000)
+            author.locator("#motion").click()
+            author_ok = (unauthorized.status_code == 401 and author.locator("#surface").is_visible()
+                         and author.locator("#motion").get_attribute("aria-label") == "Play animation")
+            screenshots["author"] = str(ev_dir / "ui-author.png")
+            author.screenshot(path=screenshots["author"], full_page=True)
+        finally:
+            httpx.put(base_url + "/api/admin/author", json=profile,
+                      headers={"Authorization": f"Bearer {VERIFY_ADMIN_TOKEN}"}).raise_for_status()
         browser.close()
 
     passed = (
         initial_lang == "en"
         and welcome_text == "What would you like to ask today?"
         and removed_absent
-        and initial_theme == "dark"
-        and toggled_theme == "light"
-        and restored_theme == "dark"
+        and initial_theme == "light"
+        and toggled_theme == "dark"
+        and restored_theme == "light"
         and english_stream_ok
         and no_engine_ui
         and storage_minimal_ok
@@ -920,7 +1305,10 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         and vi_selectable_ok
         and counter_ok
         and token_cap_ok
+        and feedback_ui_ok
+        and admin_feedback_ok
         and start_ok
+        and author_ok
         and admin_console_ok
         and len(console_errors) == 0
         and len(page_errors) == 0
@@ -934,12 +1322,16 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
         "themes": {"initial": initial_theme, "toggled": toggled_theme, "restored": restored_theme},
         "english_stream_ok": english_stream_ok,
         "no_engine_ui": no_engine_ui,
+        "theme_only_ok": before_save == {"settings": {"theme": "light"}},
         "storage_minimal_ok": storage_minimal_ok,
         "reloaded_ephemeral_ok": reloaded_ephemeral_ok,
         "vi_selectable_ok": vi_selectable_ok,
+        "author_ok": author_ok,
         "admin_console_ok": admin_console_ok,
         "counter_ok": counter_ok,
         "token_cap_ok": token_cap_ok,
+        "feedback_ui_ok": feedback_ui_ok,
+        "admin_feedback_ok": admin_feedback_ok,
         "mocked_start_requests": start_requests,
         "start_ok": start_ok,
         "admin_db_badge": admin_db_badge,
@@ -955,6 +1347,7 @@ def _drive_browser_ui(base_url: str, ev_dir: Path) -> dict[str, Any]:
 FEATURES = {
     "health-and-models": _drive_health_and_models,
     "mock-chat-sse": _drive_mock_chat_sse,
+    "rlhf-feedback": _drive_rlhf_feedback,
     "admin-inference": _drive_admin_inference,
     "static-assets": _drive_static_assets,
     "browser-ui": _drive_browser_ui,
